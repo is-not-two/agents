@@ -2,6 +2,7 @@
 import base64
 import binascii
 import json
+import re
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -12,7 +13,7 @@ def encode_cursor(kind: str, row: dict) -> str:
     return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
 
 
-def decode_cursor(value: str | None, kind: str) -> tuple[datetime, str] | None:
+def decode_cursor(value: str | None, kind: str, *, bigint: bool = False) -> tuple[datetime, str] | None:
     """Validate shape and endpoint scope; do not trust a cursor to grant access."""
     if value is None:
         return None
@@ -31,7 +32,12 @@ def decode_cursor(value: str | None, kind: str) -> tuple[datetime, str] | None:
         date = datetime.fromisoformat(timestamp)
         if date.tzinfo is None or date.utcoffset() is None:
             raise ValueError("cursor timestamp needs timezone")
-        return date.astimezone(timezone.utc), str(UUID(identifier))
+        if bigint:
+            if not re.fullmatch(r"[1-9][0-9]{0,18}",identifier) or int(identifier)>2**63-1:
+                raise ValueError("cursor bigint")
+            parsed=identifier
+        else:parsed=str(UUID(identifier))
+        return date.astimezone(timezone.utc), parsed
     except (ValueError, TypeError, binascii.Error, UnicodeError, OverflowError) as error:
         raise ValueError("invalid pagination cursor") from error
 

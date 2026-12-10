@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { ArrowUpRight, Search, X } from "lucide-vue-next";
+import { ArrowUpRight, MessagesSquare, Search, X } from "lucide-vue-next";
 import { CATEGORIES } from "@/views/category/categories.config";
 
 const dialog = ref<HTMLDialogElement>();
@@ -14,6 +14,7 @@ const destinations = CATEGORIES.flatMap((category) => [
   { key: "cat-" + category.id, name: category.name, context: "分类", to: "/category/" + category.id },
   ...category.modules.map((module) => ({ key: module.id, name: module.name, context: category.name, to: "/module/" + module.id })),
 ]);
+destinations.push({ key: "community", name: "技巧交流区", context: "社区", to: location.origin + "/static/vue/community.html" });
 const results = computed(() => {
   const q = query.value.trim().toLowerCase();
   return destinations.filter((entry) => [entry.name, entry.context, entry.key].some((value) => value.toLowerCase().includes(q))).slice(0, 10);
@@ -28,6 +29,7 @@ function show() {
 function open(to?: string) {
   if (!to) return;
   dialog.value?.close();
+  if (/^https?:\/\//.test(to)) { window.location.assign(to); return; }
   void router.push(to);
 }
 function keyboard(event: KeyboardEvent) {

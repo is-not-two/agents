@@ -81,7 +81,7 @@ rows=[]
 for line in lines:
  try:value=json.loads(line)
  except ValueError:continue
- if str(value.get('request_id','')).startswith(prefix):rows.append(value)
+ if value.get('msg')=='http_request' and str(value.get('request_id','')).startswith(prefix):rows.append(value)
 times=sorted(row['elapsed_ms'] for row in rows)
 print(json.dumps({'matched':len(rows),'p95_ms':times[math.ceil(.95*len(times))-1] if times else None,
  'max_ms':max(times) if times else None,'status_counts':{str(code):sum(row['status']==code for row in rows) for code in {row['status'] for row in rows}}}))
@@ -126,6 +126,13 @@ class _WindowsTimes:
         return kernel.ticks() / 10000000, user.ticks() / 10000000
 
 
+def system_cpu_sample(idle_delta, total_delta):
+    """Retain impossible counter deltas as invalid, never clamp them to success."""
+    valid = total_delta > 0 and 0 <= idle_delta <= total_delta
+    return {'valid': valid, 'total_ticks': total_delta, 'idle_ticks': idle_delta,
+            'busy_pct': round(100 * (total_delta-idle_delta) / total_delta, 2) if valid else None}
+
+
 def run_with_cpu(command, data, timeout, *, barrier=None):
     """Keep only a query-information handle; config/cookies stay in the stdin pipe."""
     if os.name != "nt":
@@ -149,13 +156,13 @@ def run_with_cpu(command, data, timeout, *, barrier=None):
         kernel, user = api.process(handle)
         after_idle, after_total = api.system()
         total = after_total - before_total
+        host_sample = system_cpu_sample(after_idle-before_idle, total)
         metrics = {
             "curl_kernel_seconds": round(kernel, 4),
             "curl_user_seconds": round(user, 4),
             "curl_average_cpus": round((kernel + user) / elapsed, 3),
-            "client_host_busy_pct": round(100 * (total - (after_idle - before_idle)) / total, 2)
-            if total
-            else None,
+            "client_host_busy_pct": host_sample['busy_pct'],
+            "client_host_cpu_sample": host_sample,
         }
         if barrier is not None:
             metrics["_dispatch"] = dispatched
@@ -201,6 +208,7 @@ def run_parallel_with_cpu(tasks, timeout):
     elapsed = time.perf_counter() - started
     after_idle, after_total = api.system()
     total = after_total - before_total
+    host_sample = system_cpu_sample(after_idle-before_idle, total)
     dispatches = [metrics.pop("_dispatch") for _, metrics in results]
     kernel = sum(metrics["curl_kernel_seconds"] for _, metrics in results)
     user = sum(metrics["curl_user_seconds"] for _, metrics in results)
@@ -217,8 +225,7 @@ def run_parallel_with_cpu(tasks, timeout):
         "curl_kernel_seconds": round(kernel, 4),
         "curl_user_seconds": round(user, 4),
         "curl_average_cpus": round((kernel + user) / elapsed, 3),
-        "client_host_busy_pct": round(100 * (total - (after_idle - before_idle)) / total, 2)
-        if total
-        else None,
+        "client_host_busy_pct": host_sample['busy_pct'],
+        "client_host_cpu_sample": host_sample,
         "processes": [metrics for _, metrics in results],
     }

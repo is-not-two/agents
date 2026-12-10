@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, useId } from "vue";
 import { useRoute } from "vue-router";
-import { ArrowUpLeft, ChevronRight, House, Trash2 } from "lucide-vue-next";
+import { ArrowUpLeft, ChevronRight, House, MessagesSquare, Trash2 } from "lucide-vue-next";
 import { CATEGORIES, findModule, topLevelModules } from "@/views/category/categories.config";
 
 const route = useRoute();
@@ -39,6 +39,9 @@ const isExpanded = (id: string) => props.expanded[id] ?? (activeCategory.value =
     <RouterLink to="/trash" class="workspace-nav-home" :aria-current="route.path === '/trash' ? 'page' : undefined">
       <Trash2 :size="17" aria-hidden="true" /> 回收站
     </RouterLink>
+    <a href="/static/vue/community.html" class="workspace-nav-home">
+      <MessagesSquare :size="17" aria-hidden="true" /> 技巧交流区
+    </a>
     <RouterLink to="/" class="workspace-exit"><ArrowUpLeft :size="16" aria-hidden="true" /> 返回开始页</RouterLink>
   </nav>
 </template>

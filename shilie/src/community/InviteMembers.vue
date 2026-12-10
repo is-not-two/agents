@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import {ref} from "vue";
 import {api} from "./api";
+import {createInviteIntent,rememberInviteIntent,restoreInviteIntent,forgetInviteIntent,type InviteIntent} from "./invite-intent";
 const label=ref(""),busy=ref(false),message=ref("");
-const issued=ref<{member_id:string;token:string}>();
+type Credential={member_id:string;token:string|null;expires_at?:string;outcome?:string};
+const issued=ref<Credential&{label:string}>();
+let intent:InviteIntent|undefined;
+try{intent=restoreInviteIntent();if(intent){label.value=intent.label;message.value="有一次发放尚未确认，可重试；不会重复创建账号。"}}catch{message.value="浏览器无法保留请求编号，请检查存储设置后再发放。"}
 const memberId=ref(""),matched=ref<{id:string;display_name:string;created_at:string}>();
 async function lookup(){
  if(busy.value)return;
@@ -14,7 +18,7 @@ async function reissue(){
  const m=matched.value;
  if(busy.value||!m||issued.value||!confirm("已通过原联系方式核实接收人是「"+m.display_name+"」？补发将作废此账号尚未使用的邀请码。"))return;
  busy.value=true;message.value="";
- try{issued.value=await api("owner/members/"+m.id+"/invitation","POST",{});label.value=m.display_name;matched.value=undefined;memberId.value=""}
+ try{const value=await api<Credential>("owner/members/"+m.id+"/invitation","POST",{});issued.value={...value,label:m.display_name};label.value=m.display_name;matched.value=undefined;memberId.value=""}
  catch(e){message.value=(e as Error).message}finally{busy.value=false}
 }
 type Pending={id:string;display_name:string;expires_at:string};
@@ -36,8 +40,15 @@ async function revokeListed(row:Pending){
 }
 async function issue(){
  if(busy.value||!label.value.trim())return;
+ const target=label.value.trim();
+ if(intent&&intent.label!==target&&!confirm("上次发放可能已完成。建议先查邀请列表；仍要为另一位成员开始新发放？"))return;
  busy.value=true;message.value="";
- try{issued.value=await api("owner/invitations","POST",{display_name:label.value.trim()})}
+ try{
+  if(!intent||intent.label!==target)intent=createInviteIntent(target);
+  try{rememberInviteIntent(intent)}catch{throw Error("无法保留请求编号，本次未发送。请检查浏览器存储设置。")}
+  const value=await api<Credential>("owner/invitations","POST",{display_name:target,request_id:intent.request_id,client_token:intent.client_token});
+  issued.value={...value,label:target};
+ }
  catch(e){message.value=(e as Error).message}finally{busy.value=false}
 }
 async function revoke(){
@@ -46,20 +57,21 @@ async function revoke(){
  try{await api("owner/invitations/"+issued.value.member_id,"DELETE");reset();message.value="已撤销，原邀请码不能再登录。"}
  catch(e){message.value=(e as Error).message}finally{busy.value=false}
 }
-function reset(){issued.value=undefined;label.value="";message.value=""}
+function reset(){issued.value=undefined;label.value="";message.value="";intent=undefined;try{forgetInviteIntent()}catch{message.value="本机请求记录未清除，请检查存储设置。"}}
 </script>
 <template>
  <details class="invite-members"><summary>邀请普通成员</summary>
   <form v-if="!issued" @submit.prevent="issue">
-   <label>成员显示名<input v-model="label" maxlength="80" required autocomplete="off"></label>
+   <label>成员显示名<input v-model="label" :disabled="busy" maxlength="80" required autocomplete="off"></label>
    <button :disabled="busy||!label.trim()">生成一次性邀请码</button>
   </form>
   <div v-else>
    <p>成员编号：<code>{{issued.member_id}}</code>。请与接收人保存此编号，以便之后找回同一账号。</p>
-   <label>发送给 {{label}} 的邀请码<input readonly :value="issued.token" autocomplete="off" @focus="($event.target as HTMLInputElement).select()"></label>
-   <p>请私下发送；24 小时内有效，只能登录一次。离开本页后不再显示。</p>
+   <template v-if="issued.token"><label>发送给 {{issued.label}} 的邀请码<input readonly :value="issued.token" autocomplete="off" @focus="($event.target as HTMLInputElement).select()"></label>
+   <p>请私下发送；{{issued.expires_at?new Date(issued.expires_at).toLocaleString()+' 到期':'24 小时内有效'}}，只能登录一次。离开本页后不再显示。</p></template>
+   <p v-else>账号没有重复创建。原邀请码已失效或本页无法恢复，请保存上述成员编号，隐藏本提示后，通过“给老成员补发登录码”补发。</p>
    <button :disabled="busy" @click="reset">已保存，隐藏邀请码</button>
-   <button :disabled="busy" @click="revoke">撤销未使用的邀请</button>
+   <button v-if="issued.token" :disabled="busy" @click="revoke">撤销未使用的邀请</button>
   </div>
   <p v-if="message" role="status">{{message}}</p>
   <details v-if="!issued"><summary>给老成员补发登录码</summary>

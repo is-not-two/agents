@@ -15,3 +15,14 @@ main{min-width:0}.breadcrumbs{display:flex;gap:10px;font-size:14px;color:#8c7c7e
 @media(max-width:680px){.review-fields{grid-template-columns:minmax(0,1fr)}}
 .batch-controls{border-top:1px solid var(--line);padding-top:24px;margin-top:32px;display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}.batch-controls p{font-size:15px;color:var(--muted);margin:0}.batch-controls>div{display:flex;gap:10px;flex-wrap:wrap}.batch-controls button{font-size:15px}#batch-heading{scroll-margin-top:24px}
 .review-form{grid-template-columns:minmax(0,1fr)}.review-form>*{min-width:0}.review-form h2{overflow-wrap:anywhere}
+.mine-with-attachments{display:block}.mine-row-head{display:flex;justify-content:space-between;gap:24px;align-items:flex-start}.mine-row-head>div:first-child{flex:1;min-width:0;overflow-wrap:anywhere}.mine-actions{display:flex;gap:10px;flex-wrap:wrap}.mine-actions .quiet{white-space:nowrap}
+@media(max-width:680px){.mine-row-head{flex-direction:column;gap:14px}.mine-actions{width:100%}}
+
+/* Step 23: per-recipient case notifications. Unread rows keep a visible edge;
+   the badge text is never the only signal (each row shows state and time). */
+.notice-list{list-style:none;margin:0;padding:0}
+.notice-list li{display:grid;gap:8px;padding:20px 2px;border-bottom:1px solid var(--line)}
+.notice-list li.unread{border-left:3px solid var(--accent);padding-left:15px}
+.notice-list p{margin:0}
+.pill{display:inline-block;margin-left:8px;font-size:12px;font-weight:600;border:1px solid var(--accent);border-radius:999px;padding:1px 8px;color:var(--accent)}
+@media(max-width:680px){.notice-list li{padding:16px 2px}.notice-list li.unread{padding-left:12px}}

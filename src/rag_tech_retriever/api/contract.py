@@ -42,6 +42,12 @@ def build_schema() -> dict[str, Any]:
     # 占位 origin 强制挂载，仅影响路由注册、不连数据库、不读 .env。
     old_origin = os.environ.get("COMMUNITY_PUBLIC_ORIGIN")
     os.environ["COMMUNITY_PUBLIC_ORIGIN"] = "https://contract.invalid"
+    # 问题与协作路由按开关挂载。契约必须覆盖它们，否则新端点（含私有协作附件）
+    # 会落在漂移检测之外，前端引用也查不到对应路径。这里只强制打开开关，不触库。
+    toggles = {name: os.environ.get(name)
+               for name in ("COMMUNITY_QUESTIONS_ENABLED", "COMMUNITY_COLLABORATION_ENABLED")}
+    os.environ["COMMUNITY_QUESTIONS_ENABLED"] = "1"
+    os.environ["COMMUNITY_COLLABORATION_ENABLED"] = "1"
     try:
         app = create_app(store=RecordStore("openapi_contract"), token="")
         return app.openapi()
@@ -50,6 +56,11 @@ def build_schema() -> dict[str, Any]:
             os.environ.pop("COMMUNITY_PUBLIC_ORIGIN", None)
         else:
             os.environ["COMMUNITY_PUBLIC_ORIGIN"] = old_origin
+        for name, value in toggles.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def canonical(schema: dict[str, Any]) -> str:

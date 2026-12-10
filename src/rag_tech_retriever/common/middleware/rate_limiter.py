@@ -1,6 +1,7 @@
 """接口限流中间件：按客户端滑动窗口计数，超限返回 429。
 
-作用域：仅 /api/ 路径；键为客户端地址。limit<=0 表示关闭。
+作用域：仅 /api/ 路径；默认按地址，指定社区读取按数据库确认的成员计额。
+身份分桶不授予接口权限。limit<=0 表示关闭。
 默认阈值从 web.yaml 的 web.rate_limit_per_minute 读取（缺省 120/分钟）。
 """
 
@@ -9,13 +10,14 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from math import isfinite
+from random import randrange
 
 from starlette.concurrency import run_in_threadpool
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse
+from starlette.types import Receive, Scope, Send
 
 from rag_tech_retriever.common.middleware.logger import get_logger, log_event
 from rag_tech_retriever.common.middleware.tracer import current_request_id
@@ -23,6 +25,24 @@ from rag_tech_retriever.common.middleware.tracer import current_request_id
 limit_log = get_logger("ratelimit")
 DEFAULT_MAX_CLIENTS = 4096
 DEFAULT_MAX_EVENTS = 131072
+COMMUNITY_MEMBER_READ_PATHS = frozenset({
+    "/api/community/search", "/api/community/topics", "/api/community/session",
+    "/api/community/mine", "/api/community/draft", "/api/community/reviews",
+    "/api/community/attachments/status",
+    # 工作互助新增读接口：带有效会话时按成员计额，避免同出口 IP 的成员互相拖累。
+    "/api/community/questions", "/api/community/help-requests",
+    "/api/community/help-reviews", "/api/community/notifications",
+    "/api/community/my/participation",
+})
+COMMUNITY_MEMBER_READ_PREFIXES = (
+    "/api/community/questions/", "/api/community/help-requests/",
+    "/api/community/cases/", "/api/community/support/",
+)
+
+
+def community_member_read(path: str) -> bool:
+    """成员读分桶只覆盖社区 GET 读接口；匿名或无效会话仍按 IP 计额。"""
+    return path in COMMUNITY_MEMBER_READ_PATHS or path.startswith(COMMUNITY_MEMBER_READ_PREFIXES)
 
 
 class SlidingWindowLimiter:
@@ -80,7 +100,7 @@ class SlidingWindowLimiter:
             return True, 0
 
 
-class RateLimitMiddleware(BaseHTTPMiddleware):
+class RateLimitMiddleware:
     """对 /api/ 请求按客户端限流；超限返回 429 与 Retry-After。"""
 
     def __init__(
@@ -91,11 +111,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         *,
         read_member: Callable[[str], str | None] | None = None,
         read_lookup_limit: int = 0,
+        read_timing_sample_every: int = 0,
         max_clients: int = DEFAULT_MAX_CLIENTS,
         max_events: int = DEFAULT_MAX_EVENTS,
     ) -> None:
-        super().__init__(app)
+        self.app = app
         self._read_member = read_member
+        self._read_timing_sample_every = max(0, read_timing_sample_every)
         self._lookup = SlidingWindowLimiter(read_lookup_limit, window_seconds, max_clients=max_clients, max_events=max_events) if read_lookup_limit > 0 and read_member else None
         self._off = limit <= 0
         self._limiter = (
@@ -109,21 +131,36 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             )
         )
 
-    async def dispatch(
-        self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] != 'http':
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope)
         if self._off or not request.url.path.startswith("/api/"):
-            return await call_next(request)
+            await self.app(scope, receive, send)
+            return
         assert self._limiter is not None
         key = request.client.host if request.client else "unknown"
         quota_key = key
         ok, retry_after = True, 0
-        if self._lookup and self._read_member and request.method == "GET" and request.url.path in {"/api/community/search", "/api/community/topics"}:
+        if self._lookup and self._read_member and request.method == "GET" and community_member_read(request.url.path):
             token = request.cookies.get("__Secure-community_session", "")
             if len(token) == 43:
                 ok, retry_after = self._lookup.allow(key)
                 if ok:
-                    member = await run_in_threadpool(self._read_member, token)
+                    if self._read_timing_sample_every and randrange(self._read_timing_sample_every) == 0:
+                        queued = time.perf_counter()
+
+                        def timed_lookup():
+                            started = time.perf_counter()
+                            return self._read_member(token), (started - queued) * 1000
+
+                        member, queue_ms = await run_in_threadpool(timed_lookup)
+                        log_event(limit_log, "identity_dispatch_timing", request_id=current_request_id(),
+                                  thread_queue_ms=queue_ms,
+                                  dispatch_total_ms=(time.perf_counter() - queued) * 1000)
+                    else:
+                        member = await run_in_threadpool(self._read_member, token)
                     if member:
                         quota_key = "member:" + member
         if ok:
@@ -136,7 +173,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 client=key,
                 path=request.url.path,
             )
-            return JSONResponse(
+            response = JSONResponse(
                 {
                     "detail": "请求过于频繁，请稍后再试",
                     "code": "RATE_LIMITED",
@@ -145,4 +182,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 status_code=429,
                 headers={"Retry-After": str(retry_after)},
             )
-        return await call_next(request)
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)

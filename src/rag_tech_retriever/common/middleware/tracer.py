@@ -36,7 +36,9 @@ class TracerMiddleware(BaseHTTPMiddleware):
     async def dispatch(
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        rid = request.headers.get("X-Request-ID") or new_request_id()
+        rid = request.state.request_id if getattr(request.state, "request_id", "") else (
+            request.headers.get("X-Request-ID") or new_request_id()
+        )
         # 挂到 request.state（scope["state"] 全链路共享）：异常兜底处理在中间件外层执行时，
         # 上下文变量已重置，仍能取到同一 request_id 与访问日志关联。
         request.state.request_id = rid

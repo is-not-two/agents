@@ -1,0 +1,8 @@
+{
+  "version": "2026-12-02.1",
+  "max_chars": 20000,
+  "rules": [
+    {"id": "illegal-account-trade", "action": "block", "mode": "phrase", "terms": ["出售银行卡", "收购银行卡", "出售身份证"], "review_context": ["举报", "防范", "识别", "骗局"]},
+    {"id": "offsite-solicitation", "action": "review", "mode": "phrase", "terms": ["加微信领", "加群赚钱", "刷单返佣"]}
+  ]
+}
