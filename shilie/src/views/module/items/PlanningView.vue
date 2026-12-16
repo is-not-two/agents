@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { messageOf, request, send } from "@/api";
+import EmptyState from "@/components/EmptyState.vue";
 import { saveRecord, segment, type Fields, type Row } from "@/records";
 type Task = { id: string; title: string; description: string; due_date: string; done: boolean; priority: string; parent_id: string; requires: string[]; kind: string; state?: string };
 type Plan = Row<Fields & { title: string; kind: string; description: string; acts: { id: string; title: string; nodes: Task[] }[]; progress?: { done: number; total: number } }>;
@@ -75,6 +76,9 @@ function remove() { return perform(async () => {
       <button class="secondary" type="button" :disabled="busy" @click="perform(load)">刷新</button></div>
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>
     <p v-if="unavailable" role="status">链接中的规划或任务已不存在，请重新选择。</p>
+    <EmptyState v-if="!busy && !rows.length && !error" title="还没有规划" description="新建一条主线或支线，再把长期方向拆成可执行的任务。">
+      <button class="primary" type="button" @click="editPlan()">添加第一条规划</button>
+    </EmptyState>
     <form v-if="createPlan" class="business-form glass" @submit.prevent="savePlan"><h2>{{ planEdit ? '编辑规划' : '新建规划' }}</h2>
       <label>规划名称<input v-model="planTitle" required maxlength="160" /></label>
       <label>类型<select v-model="planKind"><option value="main">主线</option><option value="side">支线</option></select></label>

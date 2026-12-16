@@ -4,9 +4,10 @@ import CategoryCard from "@/components/CategoryCard.vue";
 import StatCard from "@/components/StatCard.vue";
 import PromptDraft from "@/components/PromptDraft.vue";
 import TodaySummary from "./TodaySummary.vue";
-import { CATEGORIES, topLevelModules } from "@/views/category/categories.config";
+import { CATEGORIES } from "@/views/category/categories.config";
 
-const moduleCount = CATEGORIES.reduce((sum, category) => sum + topLevelModules(category).length, 0);
+// 统计含子功能的总数；只数顶层模块会把 31 项功能显示成 13 个模块。
+const moduleCount = CATEGORIES.reduce((sum, category) => sum + category.modules.length, 0);
 function showCategories() {
   document.getElementById("home-categories")?.scrollIntoView({ block: "start" });
 }
@@ -23,7 +24,7 @@ function showCategories() {
       </div>
       <div class="hero-plate" aria-label="工作区规模">
         <div class="plate-top"><span></span> 工作区概览</div>
-        <div class="plate-stats"><StatCard :value="CATEGORIES.length" label="分类" /><StatCard :value="moduleCount" label="模块" /></div>
+        <div class="plate-stats"><StatCard :value="CATEGORIES.length" label="分类" /><StatCard :value="moduleCount" label="项功能" /></div>
       </div>
     </section>
     <section id="home-categories" class="home-categories" aria-labelledby="home-categories-title">

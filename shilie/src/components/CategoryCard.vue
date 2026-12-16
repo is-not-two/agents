@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowUpRight } from "lucide-vue-next";
-import { topLevelModules, type Category } from "@/views/category/categories.config";
+import type { Category } from "@/views/category/categories.config";
 defineProps<{ category: Category; index: number }>();
 </script>
 
@@ -13,6 +13,7 @@ defineProps<{ category: Category; index: number }>();
       <h2>{{ category.name }}</h2>
       <p>{{ category.caption }}</p>
     </div>
-    <small>{{ topLevelModules(category).length }} 个模块</small>
+    <!-- 含子功能的总数：只数顶层模块会把「求职 10 项」显示成「1 个模块」。 -->
+    <small>{{ category.modules.length }} 项功能</small>
   </RouterLink>
 </template>

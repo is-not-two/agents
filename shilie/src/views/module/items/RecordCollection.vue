@@ -42,6 +42,8 @@ onMounted(load);
       </RouterLink>
     </div>
     <EmptyState v-else :title="query ? '没有匹配的记录' : trash ? '回收站为空' : '还没有' + spec.singular"
-      :description="query ? '换个关键词试试。' : trash ? '归档的记录会在这里显示。' : '点上方新建按钮添加第一条。'" />
+      :description="query ? '换个关键词试试。' : trash ? '归档的记录会在这里显示。' : '添加第一条，之后就能在这里快速找到。'">
+      <button v-if="!trash && !query" class="primary" type="button" @click="creating = true"><Plus :size="15" />添加第一条{{ spec.singular }}</button>
+    </EmptyState>
   </section>
 </template>

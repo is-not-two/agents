@@ -95,7 +95,7 @@ function goModule(id: string) { router.push("/module/" + id); activeNode.value =
 
     <div class="pipeline-toolbar">
       <div>
-        <h2 class="pipeline-title">求职流水线</h2>
+        <h2 class="pipeline-title">流程视图</h2>
         <p class="pipeline-sub">从心仪岗位到每一次面试，点击节点查看详情</p>
       </div>
       <button class="primary" type="button" @click="creating = !creating"><Plus :size="15" />添加公司和岗位</button>

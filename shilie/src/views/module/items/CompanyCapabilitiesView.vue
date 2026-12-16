@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { messageOf, request } from "@/api";
+import EmptyState from "@/components/EmptyState.vue";
 import { archiveRecord, saveRecord, type Fields, type Row } from "@/records";
 type Skill = { name: string; requirement: string; level: number; status: string; evidence: string };
 type Sheet = Row<Fields & { company: string; role: string; source: string; notes: string; capabilities: Skill[] }>;
@@ -55,7 +56,11 @@ function remove(row: Sheet) {
         <button class="secondary" type="button" :disabled="busy" @click="open = false">取消</button></div>
     </form>
     <p v-if="error" class="form-error" role="alert">{{ error }}</p><p v-if="note" role="status">{{ note }}</p>
-    <p v-if="!busy && !visible.length && !error">{{ gapsOnly ? '没有标记为待核对或需补充的能力。' : '还没有目标公司能力清单。' }}</p>
+    <EmptyState v-if="!busy && !visible.length && !error && !gapsOnly" title="还没有公司能力清单"
+      description="把招聘要求拆成能力项，后续就能和已有经历逐条对照。">
+      <button class="primary" type="button" :disabled="busy" @click="edit()">添加第一条能力清单</button>
+    </EmptyState>
+    <p v-if="!busy && !visible.length && !error && gapsOnly">{{ gapsOnly ? '没有标记为待核对或需补充的能力。' : '还没有目标公司能力清单。' }}</p>
     <article v-for="{ row, items } in visible" :key="row.id" class="business-panel glass"><h3>{{ row.data.company }} {{ row.data.role }}</h3>
       <ul class="simple-list"><li v-for="item in items" :key="item.name"><b>{{ item.name }}</b> · {{ item.requirement === 'must' ? '必须' : '加分' }} · 重要度 {{ item.level }}
         · {{ item.status === 'evidence' ? '有证据' : item.status === 'pending' ? '待核对' : '需补充' }}
