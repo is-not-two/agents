@@ -34,6 +34,7 @@ const AgentCapabilities = defineAsyncComponent(() => import("./items/AgentCapabi
 const MarkdownImport = defineAsyncComponent(() => import("./items/MarkdownImport.vue"));
 const Diagnostics = defineAsyncComponent(() => import("./items/DiagnosticsView.vue"));
 const JobPreparation = defineAsyncComponent(() => import("./items/JobPreparationView.vue"));
+const BossSync = defineAsyncComponent(() => import("./items/JobBossSyncView.vue"));
 const jobTables = ["jobs", "resumes", "company-capabilities", "job-insights", "job-weekly"].map(id => findModule(id)!.module);
 </script>
 
@@ -64,6 +65,7 @@ const jobTables = ["jobs", "resumes", "company-capabilities", "job-insights", "j
         :initial-resume="typeof route.query.resume === 'string' ? route.query.resume : undefined" />
       <JobPreparation v-else-if="found.module.id === 'job-prep' || found.module.id === 'job-resume-ai'" :key="route.fullPath"
         :initial-lead="typeof route.query.lead === 'string' ? route.query.lead : undefined" :optimize-only="found.module.id === 'job-resume-ai'" />
+      <BossSync v-else-if="found.module.id === 'job-boss-sync'" />
       <nav v-else-if="found.module.id === 'job-tables'" class="business-actions" aria-label="求职单表入口">
         <RouterLink v-for="entry in jobTables" :key="entry.id" class="secondary" :to="'/module/' + entry.id">{{ entry.name }}</RouterLink>
       </nav>

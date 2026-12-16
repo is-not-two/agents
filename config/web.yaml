@@ -35,6 +35,20 @@ web:
     max_input_chars: 4000
     max_tokens: 800
     timeout_seconds: 25
+  # Boss 直聘投递同步与自动动作：动作必须人工确认；额度按自然日统计。
+  boss:
+    # 每日动作上限（打招呼 / 回复分开计），触顶后拒绝新提案。
+    daily_greet_limit: 20
+    daily_reply_limit: 50
+    # 「今日额度」按此时区算自然日，与求职周报保持一致。
+    timezone_offset_minutes: 480
+    # 话术生成：与社区 AI 摘要同档，避免抢占共享额度。
+    script_concurrency: 2
+    script_timeout_seconds: 20
+    script_max_tokens: 512
+    # 实测 deepseek 的 reasoning 会吃掉 376–785 token，默认关闭思考；
+    # 只对精确匹配的 DeepSeek 模型发送该字段，provider 表示交回厂商默认。
+    script_deepseek_thinking: disabled
 llm:
   timeout_seconds: 25
   max_tokens: 800

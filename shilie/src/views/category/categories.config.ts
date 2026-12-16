@@ -14,6 +14,7 @@ export const CATEGORIES: Category[] = [
     { id: "job-weekly", name: "求职周报", desc: "回看一周的投递与进展", parentModuleId: "job-flow" },
     { id: "job-prep", name: "预面试", desc: "选岗位和简历后开始练习", parentModuleId: "job-flow" },
     { id: "job-resume-ai", name: "AI 改简历", desc: "生成针对岗位的草稿，不覆盖原简历", parentModuleId: "job-flow" },
+    { id: "job-boss-sync", name: "Boss 同步", desc: "登录 Boss 后自动记投递进度", parentModuleId: "job-flow" },
     { id: "job-tables", name: "单表管理", desc: "按记录类型管理求职资料", parentModuleId: "job-flow" },
   ] },
   { id: "knowledge", name: "知识", icon: BookOpen, tint: "apricot", caption: "保存读过、学过和想再找回的内容。", modules: [

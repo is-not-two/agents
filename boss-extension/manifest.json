@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "时列 · Boss投递同步",
+  "version": "1.0.0",
+  "description": "在 Boss直聘 网页上点「立即沟通」时，把这个岗位记进时列的求职流水线。只读取你正在看的页面，不替你点击、不调用招聘网站接口。",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "host_permissions": [
+    "https://*.zhipin.com/*",
+    "https://1.12.68.155:8771/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://*.zhipin.com/*"],
+      "js": ["content-boss.js", "content-actions.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://1.12.68.155:8771/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": ["content-app.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "时列 Boss同步"
+  }
+}
