@@ -1,5 +1,15 @@
 # 本地个人知识与人生规划工作台
 
+## 2026-12-16 · 工作台今日区补「今日跟进」
+
+- 客户端工作台「今日工作区」原先只有「今日到期（规划任务）」与「最近笔记」两栏，求职跟进藏在「投递记录 → 状态=待跟进」里，工作台看不见。补第三栏「今日跟进」：读 `GET /api/jobs` 已有的 `due_application_ids`（服务端按 `follow_up_at <= now` 算好），不新增后端端点，最多 5 条，显示标题 + 状态，点击进 `/module/jobs?status=due`。
+- `TodaySummary.vue` 改三栏网格（`repeat(3,minmax(0,1fr))`，≤1000px 退单栏），新增 scoped 样式，不动全局 `.business-columns`（被 15 处表单复用）。任一请求失败保留原有「重新读取今日工作区」按钮，条件加上 `!jobs`。
+- `JobsListView.vue` 读 `route.query.status === "due"` 作为初始筛选，让工作台链接能直达待跟进列表；其余状态仍由页面 select 控制。
+- `demo-data.ts` 补一条 `follow_up_at` 在昨天的演示投递并让 `jobs` 返回按同样条件计算的 `due_application_ids`，demo 才能看到这一栏。
+- 顺手补 `public/favicon.svg` 并在 `index.html` / `community.html` 引用：此前浏览器请求 `/favicon.ico` 404，是客户端巡检里唯一一条控制台错误；补后巡检 0 错误 0 失败请求。
+- 验收：`npm run build`（vue-tsc + vite）通过；demo 构建（`--mode demo --outDir dist-demo`）Playwright/Edge 1440：面板显示「松屿实验室 · AI 应用开发实习生 · 跟进中」，点击后 hash=`#/module/jobs?status=due`、筛选值 `due`、列表含该投递，0 错误；线上 8771 部署后真实账号登录，面板存在且显示「今天没有到期的投递跟进。」，0 错误。
+- 部署：客户端 `shilie/dist`（74 文件）整目录替换 release 的 `api/static/vue`，旧目录备份 `/opt/shilie/static-backups/vue-20261216115128`；未重启服务（静态文件即时生效），后端与 8770 未动。证据 `output/web/client-audit-20261216/` 与 `output/web/admin-formalize-20261208/client-shots/`。
+
 ## 2026-12-16 · 管理后台源码入库 + 发布清单
 
 - 管理后台源码从工作区 `output/pure-admin` 拷入仓库 `shilie/admin/`（208 文件：src/public/mock/build/types + package.json/pnpm-lock/vite.config/tsconfig/env；排除 node_modules/dist/shots/.git）。仓库 `shilie/.gitignore` 的 `node_modules/`、`dist/` 已覆盖。本机 `shilie/admin/node_modules` 是指向 `output/pure-admin/node_modules` 的目录联接（不进库）。
