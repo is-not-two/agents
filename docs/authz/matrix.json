@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "updated": "2026-12-03",
+  "roles": ["owner", "admin", "moderator", "member"],
+  "permissions": [
+    { "id": "org:read",              "label": "看组织信息",   "grants": { "owner": "allow", "admin": "allow", "moderator": "allow", "member": "allow" } },
+    { "id": "org:update",            "label": "改组织设置",   "grants": { "owner": "allow", "admin": "allow", "moderator": "deny",  "member": "deny" } },
+    { "id": "member:read",           "label": "看成员列表",   "grants": { "owner": "allow", "admin": "allow", "moderator": "cond",  "member": "deny" },
+      "condition": "仅本空间成员" },
+    { "id": "member:invite",         "label": "邀请成员",     "grants": { "owner": "allow", "admin": "allow", "moderator": "deny",  "member": "deny" } },
+    { "id": "member:suspend",        "label": "停用成员",     "grants": { "owner": "allow", "admin": "allow", "moderator": "cond",  "member": "deny" },
+      "condition": "目标角色必须是 member" },
+    { "id": "member:restore",        "label": "恢复成员",     "grants": { "owner": "allow", "admin": "allow", "moderator": "cond",  "member": "deny" },
+      "condition": "目标角色必须是 member" },
+    { "id": "member:role:assign",    "label": "分配角色",     "grants": { "owner": "allow", "admin": "cond",  "moderator": "deny",  "member": "deny" },
+      "condition": "不可授 owner/admin，不可超过自身角色" },
+    { "id": "member:session:revoke", "label": "踢下线",       "grants": { "owner": "allow", "admin": "allow", "moderator": "cond",  "member": "deny" },
+      "condition": "目标角色必须是 member" },
+    { "id": "member:export",         "label": "导出成员",     "grants": { "owner": "allow", "admin": "allow", "moderator": "deny",  "member": "deny" } },
+    { "id": "space:manage",          "label": "管空间",       "grants": { "owner": "allow", "admin": "allow", "moderator": "deny",  "member": "deny" } },
+    { "id": "content:read_all",      "label": "看全部内容",   "grants": { "owner": "allow", "admin": "allow", "moderator": "allow", "member": "deny" } },
+    { "id": "content:moderate",      "label": "处理内容",     "grants": { "owner": "allow", "admin": "allow", "moderator": "allow", "member": "deny" } },
+    { "id": "question:review",       "label": "审核提问",     "grants": { "owner": "allow", "admin": "allow", "moderator": "allow", "member": "deny" } },
+    { "id": "help:review",           "label": "审核求助",     "grants": { "owner": "allow", "admin": "allow", "moderator": "allow", "member": "deny" } },
+    { "id": "help:assign",           "label": "选定帮助者",   "grants": { "owner": "allow", "admin": "allow", "moderator": "allow", "member": "deny" } },
+    { "id": "attachment:release",    "label": "附件放行",     "grants": { "owner": "allow", "admin": "allow", "moderator": "cond",  "member": "deny" },
+      "condition": "只能 clean → quarantine，反向需 admin" },
+    { "id": "abuse:handle",          "label": "处置滥用",     "grants": { "owner": "allow", "admin": "allow", "moderator": "allow", "member": "deny" } },
+    { "id": "audit:read",            "label": "查看审计",     "grants": { "owner": "allow", "admin": "allow", "moderator": "allow", "member": "deny" } },
+    { "id": "audit:export",          "label": "导出审计",     "grants": { "owner": "allow", "admin": "allow", "moderator": "deny",  "member": "deny" } },
+    { "id": "settings:write",        "label": "改系统设置",   "grants": { "owner": "allow", "admin": "allow", "moderator": "deny",  "member": "deny" } }
+  ],
+  "invariants": [
+    { "id": "R1", "code": "self_governance",      "status": 403, "when": "target == actor" },
+    { "id": "R2", "code": "owner_protected",      "status": 403, "when": "target.role == owner" },
+    { "id": "R3", "code": "last_admin",           "status": 409, "when": "target is last active admin" },
+    { "id": "R4", "code": "privilege_escalation", "status": 403, "when": "granted role > actor role" },
+    { "id": "R5", "code": "self_review",          "status": 403, "when": "author == reviewer" },
+    { "id": "R6", "code": "not_found",            "status": 404, "when": "resource.space_id not in actor.spaces" },
+    { "id": "R7", "code": "sessions_revoked",     "status": 200, "when": "suspend / downgrade / revoke" },
+    { "id": "R8", "code": "audited",              "status": 200, "when": "any allow/cond action" }
+  ]
+}

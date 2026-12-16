@@ -15,6 +15,8 @@ __pycache__/
 .ruff_cache/
 build/
 dist/
+# 例外：管理后台（pure-admin）的 build/ 是构建配置源码，不是产物
+!shilie/admin/build/
 
 # IDE
 .idea/

@@ -1,0 +1,127 @@
+/**
+ * 时列后台 · 视觉 token 覆盖
+ * 与客户端同一套灰阶：中性底 + 1px 线 + 近黑主色，彩色只给数据/状态。
+ * 引入位置：main.ts 最后（在 element-plus/dist/index.css 之后）。
+ */
+
+:root {
+  /* 面 */
+  --el-bg-color: #ffffff;
+  --el-bg-color-page: #f7f8f9;
+  --el-bg-color-overlay: #ffffff;
+  --el-fill-color-blank: #ffffff;
+  --el-fill-color-light: #f7f8f9;
+  --el-fill-color-lighter: #fafbfb;
+
+  /* 线：三档 */
+  --el-border-color: #e6e8ea;
+  --el-border-color-light: #eef0f1;
+  --el-border-color-lighter: #f2f3f4;
+  --el-border-color-extra-light: #f7f8f9;
+
+  /* 字：三档 */
+  --el-text-color-primary: #14171a;
+  --el-text-color-regular: #3d4247;
+  --el-text-color-secondary: #5f6368;
+  --el-text-color-placeholder: #9aa0a6;
+  --el-text-color-disabled: #b6bcc2;
+
+  /* 几何 */
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+  --el-font-size-base: 13px;
+  --el-font-size-small: 12px;
+
+  /* 语义色 */
+  --el-color-success: #247b50;
+  --el-color-warning: #92400e;
+  --el-color-danger: #b3261e;
+  --el-color-error: #b3261e;
+  --el-color-info: #5f6368;
+
+  /* 侧栏（pure-admin 自己的变量） */
+  --pure-theme-menu-text: #5f6368;
+  --pure-theme-menu-hover: #f0f1f2;
+  --pure-theme-sub-menu-active-text: #14171a;
+}
+
+/* 卡片与面板：去阴影，只留 1px 边 */
+.el-card {
+  border: 1px solid var(--el-border-color) !important;
+  box-shadow: none !important;
+}
+
+.el-card__header {
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 表格：紧凑、表头 12px 灰、数字右对齐由组件控制 */
+.el-table {
+  font-size: 12.5px;
+  --el-table-border-color: var(--el-border-color-lighter);
+  --el-table-header-bg-color: #ffffff;
+  --el-table-header-text-color: #747474;
+  --el-table-row-hover-bg-color: #f7f8f9;
+}
+
+.el-table th.el-table__cell {
+  font-weight: 400;
+  font-size: 12px;
+  padding: 8px 0;
+}
+
+.el-table td.el-table__cell {
+  padding: 9px 0;
+}
+
+/* 按钮：统一 30px 高，主按钮近黑 */
+.el-button {
+  height: 30px;
+  font-size: 12.5px;
+}
+
+.el-button--large {
+  height: 38px;
+  font-size: 14px;
+}
+
+/* 输入与选择器：32px，白底 + 一档深一点的边 */
+.el-input__wrapper,
+.el-select__wrapper,
+.el-textarea__inner {
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--el-border-color) inset !important;
+}
+
+.el-input__wrapper:hover,
+.el-select__wrapper:hover,
+.el-textarea__inner:hover {
+  box-shadow: 0 0 0 1px #d1d5db inset !important;
+}
+
+/* 标签：更小更淡 */
+.el-tag {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  border-radius: 4px;
+}
+
+/* 顶栏与 tabs 高度收一点 */
+.el-tabs__header {
+  margin: 0;
+}
+
+/* 分页与提示文字更轻 */
+.el-pagination {
+  --el-pagination-font-size: 12px;
+}
+
+/* 页面底色 */
+.body,
+#app {
+  background: var(--el-bg-color-page);
+}
