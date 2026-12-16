@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "status": "design_only_not_runtime_contract",
+  "case_initial": "awaiting_acceptance",
+  "case_states": ["awaiting_acceptance", "active", "submitted", "accepted", "disputed", "cancelled"],
+  "case_terminal": ["accepted", "cancelled"],
+  "request_states": ["draft", "open", "assigned", "completed", "cancelled"],
+  "request_projection": {"awaiting_acceptance":"assigned", "active":"assigned", "submitted":"assigned", "accepted":"completed", "disputed":"assigned", "cancelled":["open","cancelled"]},
+  "versioned_writes": true,
+  "object_authorization_before_idempotent_replay": true,
+  "payment_enabled": false,
+  "transitions": [
+    {"action":"confirm_both", "from":"awaiting_acceptance", "to":"active", "roles":["helper"], "endpoint":"POST /cases/{id}/agreement-acceptances", "guards":["current_version","same_agreement","requester_confirmed_by_selection","distinct_parties_confirmed","account_active"]},
+    {"action":"decline", "from":"awaiting_acceptance", "to":"cancelled", "request_to":"open", "roles":["helper"], "endpoint":"POST /cases/{id}/decline", "guards":["current_version","no_active_work"]},
+    {"action":"cancel_selection", "from":"awaiting_acceptance", "to":"cancelled", "request_to":"open", "roles":["requester"], "endpoint":"POST /cases/{id}/cancel-selection", "guards":["current_version","no_active_work"]},
+    {"action":"confirmation_timeout", "from":"awaiting_acceptance", "to":"cancelled", "request_to":"open", "roles":["system"], "job":"expire_case_selection", "guards":["current_version","deadline_elapsed","not_both_confirmed"]},
+    {"action":"submit_delivery", "from":"active", "to":"submitted", "roles":["helper"], "endpoint":"POST /cases/{id}/deliveries", "guards":["current_version","same_agreement","files_same_case_and_clean","account_active","no_pending_termination"]},
+    {"action":"request_revision", "from":"submitted", "to":"active", "roles":["requester"], "endpoint":"POST /cases/{id}/revision-requests", "guards":["current_version","current_delivery","within_agreed_scope_and_count","no_pending_termination"]},
+    {"action":"accept_delivery", "from":"submitted", "to":"accepted", "roles":["requester"], "endpoint":"POST /cases/{id}/acceptance", "guards":["current_version","current_delivery","same_agreement","files_same_case_and_clean","no_pending_termination"]},
+    {"action":"dispute_active", "from":"active", "to":"disputed", "roles":["requester","helper"], "endpoint":"POST /cases/{id}/disputes", "guards":["current_version","reason_present"]},
+    {"action":"dispute_submitted", "from":"submitted", "to":"disputed", "roles":["requester","helper"], "endpoint":"POST /cases/{id}/disputes", "guards":["current_version","reason_present"]},
+    {"action":"resolve_resume", "from":"disputed", "to":"active", "roles":["support"], "endpoint":"POST /support/cases/{id}/resolutions", "guards":["current_version","support_resolution_grant","reason_present","outcome_resume"]},
+    {"action":"resolve_cancel", "from":"disputed", "to":"cancelled", "request_to":"cancelled", "roles":["support"], "endpoint":"POST /support/cases/{id}/resolutions", "guards":["current_version","support_resolution_grant","reason_present","outcome_cancel"]},
+    {"action":"confirm_termination_active", "from":"active", "to":"cancelled", "request_to":"cancelled", "roles":["requester","helper"], "endpoint":"POST /cases/{id}/termination-confirmations", "guards":["current_version","pending_termination","different_from_termination_author"]},
+    {"action":"confirm_termination_submitted", "from":"submitted", "to":"cancelled", "request_to":"cancelled", "roles":["requester","helper"], "endpoint":"POST /cases/{id}/termination-confirmations", "guards":["current_version","pending_termination","different_from_termination_author"]}
+  ],
+  "jobs": ["expire_case_selection", "scan_case_file", "deliver_notification", "update_public_search", "expire_upload_reservation", "process_privacy_request"],
+  "protected_operations": {
+    "read_case": ["requester","helper","support_with_read_grant"],
+    "read_private_context": ["requester","helper_after_agreement","support_with_read_grant"],
+    "read_application": ["requester","application_author"],
+    "read_case_file": ["requester_with_file_access","helper_with_file_access","support_with_file_grant"],
+    "moderate_public_content": ["moderator_not_content_author"],
+    "resolve_dispute": ["support_with_resolution_grant"]
+  },
+  "invariants": [
+    "requester_not_helper", "application_belongs_to_request", "one_non_cancelled_case_per_request",
+    "both_parties_confirm_same_agreement", "accept_only_current_delivery", "files_belong_to_case",
+    "scan_pending_is_not_downloadable", "terminal_case_cannot_reopen", "private_content_not_public_searchable",
+    "case_success_is_not_money_settled", "same_key_different_payload_conflicts", "all_references_are_version_bound"
+  ]
+}
