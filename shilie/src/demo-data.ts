@@ -6,9 +6,13 @@ const leads: Row[] = [
   { id: "lead-1", kind: "job_lead", version: 1, data: { company: "松屿实验室", title: "AI 应用开发实习生", jd_text: "工作流编排、知识检索与模型评测。" } },
   { id: "lead-2", kind: "job_lead", version: 1, data: { company: "潮间工作室", title: "产品工程师", jd_text: "关注小团队工作效率与交互设计。" } },
 ];
+const demoFollowUpAt = new Date(Date.now() - 86400000).toISOString();
 const groups: Record<string, { kind: string; rows: Row[] }> = {
   "jobs/leads": { kind: "job_lead", rows: leads },
-  "jobs/applications": { kind: "application", rows: [] },
+  "jobs/applications": { kind: "application", rows: [
+    { id: "app-1", kind: "application", version: 1, updated_at: demoFollowUpAt,
+      data: { title: "松屿实验室 · AI 应用开发实习生", lead_id: "lead-1", resume_version_id: "", status: "following", follow_up_at: demoFollowUpAt } },
+  ] },
   "jobs/reports": { kind: "interview_report", rows: [] },
   "jobs/resumes": { kind: "resume_version", rows: [] },
   "jobs/capabilities": { kind: "company_capability", rows: [] },
@@ -59,7 +63,10 @@ export async function demoRequest(path: string, options: RequestInit): Promise<u
   }
   const document = key.match(/^jobs\/resumes\/([^/]+)\/document$/);
   if (document) return { text: files.get(decodeURIComponent(document[1])) || "" };
-  if (key === "jobs" && verb === "GET") return { counts: {}, funnel: null, due_application_ids: [],
+  if (key === "jobs" && verb === "GET") return { counts: {}, funnel: null,
+    due_application_ids: groups["jobs/applications"].rows
+      .filter(row => !row.deleted && row.data.follow_up_at && String(row.data.follow_up_at) <= new Date().toISOString())
+      .map(row => row.id),
     ...Object.fromEntries(Object.values(groups).filter(group => group.kind.startsWith("job_") || ["application", "resume_version", "interview_report", "company_capability"].includes(group.kind))
       .map(group => [group.kind, clone(group.rows.filter(row => !row.deleted))])) };
   const reportRoute = key.match(/^jobs\/applications\/([^/]+)\/reports$/);

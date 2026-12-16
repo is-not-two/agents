@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
 import { messageOf } from "@/api";
 import { dateText } from "@/records";
 import { getJobs, labels, type Overview } from "./jobs-data";
 import RecordCollection from "./RecordCollection.vue";
 import { specs } from "./record-specs";
-const info = ref<Overview>(), status = ref("all"), query = ref(""), error = ref(""), manage = ref(false), busy = ref(true);
+const route = useRoute();
+const info = ref<Overview>(), status = ref(route.query.status === "due" ? "due" : "all"), query = ref(""), error = ref(""), manage = ref(false), busy = ref(true);
 const leads = computed(() => new Map((info.value?.job_lead || []).map(row => [row.id, row])));
 const rows = computed(() => (info.value?.application || []).filter(row => {
   const hit = leads.value.get(row.data.lead_id)?.data;
