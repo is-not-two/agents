@@ -1,7 +1,404 @@
 # 本地个人知识与人生规划工作台
 
+## 2026-12-16 · 管理后台源码入库 + 发布清单
+
+- 管理后台源码从工作区 `output/pure-admin` 拷入仓库 `shilie/admin/`（208 文件：src/public/mock/build/types + package.json/pnpm-lock/vite.config/tsconfig/env；排除 node_modules/dist/shots/.git）。仓库 `shilie/.gitignore` 的 `node_modules/`、`dist/` 已覆盖。本机 `shilie/admin/node_modules` 是指向 `output/pure-admin/node_modules` 的目录联接（不进库）。
+- `deploy_admin_console.py` 的 `SHILIE_ADMIN_PROJECT` 默认值改为 `<repo>/shilie/admin`；从新位置构建并真实发布一次（备份戳 `20261216112225`），冒烟全过，`--check` 漂移 0；部署后 `pytest tests/test_admin_console.py` 16 passed。`qa_archive.py` 去掉对 `output/pure-admin/src` 的重复收录（`shilie` 已整目录包含）。
+- 新增 `docs/RELEASE_CHECKLIST.md`：发布前（ruff / collect / 归档 / `--check` / `--dry-run`）→ 发布命令与 5 项冒烟断言（含"basic auth 先于重定向，`/admin` 无凭据是 401"）→ 发布后验收（16 passed、17/17 浏览器、漂移 0）→ 回滚命令与"数据库函数不回滚"的说明 → 已知边界（仍写 release site-packages、长期用 deploy_release.py 重建 release）。
+- 实测两处构建的 index.html 资源哈希不同（`0f8387b1` vs `1d1e01c4`），因构建目录不同；以仓库 `shilie/admin` 为准重新发布后一致。
+- 归档更新：`_qa-archives/shilie-qa-20261216-112309.tar.gz`（1148 文件 / 3.9 MB），恢复后 `pytest --collect-only` 1614 条、0 错误。
+
+## 2026-12-16 · 资产收口：QA 归档 + 管理后台发布脚本
+
+- 体检发现两个 P0 都不在代码里，而在"资产归属"：`/tests/` 被 .gitignore 忽略（138 个测试文件只在本机），后台发布仍是手工 `cp` 进 release 的 site-packages。本轮用两个标准库脚本把它们固化，均实测。
+- `scripts/qa_archive.py`：`create` 把 tests/ + docs/ + scripts/ + config/ + src/ + shilie/ + 关键验收脚本 + `output/pure-admin` 源码打成 `../_qa-archives/shilie-qa-<stamp>.tar.gz`（带 MANIFEST.json 逐文件 sha256 与 `.sha256` 旁文件），`verify` / `restore`（带路径越界保护，Python<3.12 回退）。实测 1118 文件 / 3.7 MB，恢复到临时目录后 `pytest --collect-only` **1614 条、0 错误**。归档是手动触发的，不自动更新——大改后要重跑 `create`。
+- `scripts/deploy_admin_console.py`：`--check` 比对 4 个后端文件 + `static-admin/index.html` + 文件数的哈希漂移；默认流程 = 构建（`VITE_PUBLIC_PATH=/admin/` 与 `--base=/admin/` 同时给）→ 打包 → scp → 备份旧静态目录 → 解包到 `.new` 后原子换位 → 按哈希同步后端文件（先备份到 `static-backups/py-<stamp>`）→ 应用迁移（`shilie_pvapp`→`shilie_app`）→ 重启 → 等 health → 冒烟；`--rollback <stamp>` 还原静态目录与后端文件。冒烟断言：health 200、`/admin/index.html` 无凭据 401、旧路径 404、带凭据 200、`/admin` 301。
+- 踩坑：basic auth 先于目录重定向，所以 `/admin` **不带凭据时是 401 不是 301**，冒烟必须带凭据断言 301；Windows 下 `subprocess` 直接调 `npx` 会 `WinError 2`，要 `shutil.which("npx")` 拿 `.cmd` 全路径。
+- 实测两次连续执行：第二次后端文件 0 变化、迁移重放幂等、`--check` 6 项全 OK 漂移 0；部署后 `pytest tests/test_admin_console.py` 16 passed。
+- 体检报告（规模、风险、故事线）在 `E:\project\agents\output\health-20261216\REPORT.md`。仍未处理：35 个未提交改动、管理后台源码不在仓库、范围 7 条产品线、依赖扫描与 8771 暴露面。
+
+## 2026-12-08 · 管理后台正式化第32步（已发布 8771）
+
+- 问题不是"页面丑"，而是三件事混在一起：静态产物住进了 release 的 `site-packages`（下次部署即消失）、后台直接暴露在公网路径上且能执行真实治理命令、6 个页面里 4 个页面的数据是前端编的。本轮按"先落地形态、再补接口、最后验收"三段做完。
+- **静态托管搬家**：产物从 `releases/.../site-packages/rag_tech_retriever/api/static/vue/admin` 移到 `/opt/shilie/static-admin/`（`shilie:shilie` 755），由 nginx 直接服务，不再随 release 生死。旧路径已确认为 404（移走前备份到 `/opt/shilie/static-backups/admin-temporary-*`）。
+- **访问限制**：新增 `location ^~ /admin`（basic auth + `alias` + `index`），凭据在 `/etc/shilie/admin-basic.htpasswd`（root:www-data 640），未带凭据 401、带凭据 200、`/admin` 301 到 `/admin/`；同时下发 `X-Frame-Options: DENY`、`nosniff`、`no-referrer`、`Cache-Control: no-store`。nginx 原配置备份在 `/etc/nginx/shilie-preview-8771.conf.bak-admin-*`。
+- **构建口径**：SPA 用 hash 路由，`VITE_PUBLIC_PATH=/admin/` + `vite build --base=/admin/` 同时给足，否则 `config` 里的 `platform-config.json` 会按 `/` 请求而 404，页面卡在 loader（上一轮踩过同款）。
+- **补的 4 个后端端点全部走 SQL 函数投影**（`platform/community_admin_console.sql`，已加入 `MIGRATIONS` 末尾）：`GET /api/community/admin/overview`（成员/邀请/会话/内容/留痕聚合 + 最近 5 条留痕）、`.../moderation-queue`（待审帖子 + 待定可见性问题，limit 1..50）、`.../sessions`（**按成员聚合**，一行一个成员，`token_digest` 永不出库）、`.../settings`（运行时生效配置的只读投影，逐项标注环境变量来源）。授权统一复用既有的 `community.member_admin_actor(bytea)`——只有"在职 moderator"能读，停用账号即使持会话也读不到，伪造 cookie 被 SQL 拒成 403。
+- **决策：系统设置不做在线写**。本系统里真正生效的治理参数全在环境变量（`COMMUNITY_*`/`WEB_*`），热改需要业务层改为读库；本轮选择"如实投影 + 标明来源 + 说明改动要重启"，不做"界面上能点、实际不生效"的假开关。`docs/authz/matrix.md` 里的 `settings:write` 因此标记为**未实现（有意延后）**，不是漏项。
+- **决策：审核队列只读**。真正发布一条投稿要写评分、依据、是否公开理由，还要过自审拦截与版本比对（`POST /api/community/reviews`），这属于交流区的工作流；控制台负责让你先看见积压与等待时长（现测最久 15 天），并给一键跳转。把半个流程搬进来只会产生两个入口两套状态。
+- **邀请复用既有 owner 端点**，没有新造：`GET/POST /api/community/owner/invitations` + `DELETE /owner/invitations/{id}`。界面把一次性凭据显示一次并提供复制，撤销只删邀请不动成员行——所以"撤销后成员列表仍多一人"是既有语义（该成员从未登录），本轮验收产生的孤儿成员已用 SQL 清理。
+- **验收**：`tests/test_admin_console.py` 16 项打真实服务全过（401/403 授权、`no-store`、字段形状、limit 越界走统一 400 `VALIDATION_ERROR`、PUT/PATCH/POST settings 一律 405 `METHOD_NOT_ALLOWED`、伪造会话 403）；Playwright 驱动系统 Edge 带 basic auth 跑 17 项全过（含"邀请生成→列表→撤销"的可逆写路径、当前身份不可自踢、无控制台错误）；哈希核对本地/服务器 4 个后端文件一致。截图与报告在 `output/web/admin-formalize-20261208/`。
+- **边界**：控制台只覆盖成员治理这个闭环（写 + CAS + 审计 + 会话联动），内容审核与运行配置仍是"看得见、改不了"；角色模型实际只有 `moderator`/`member` 两档加一个不可治理的 workspace-owner，矩阵里的 owner/admin 四档是目标态。静态目录不在 systemd 的 `ReadWritePaths` 内（只读托管），换产物仍需 root 解包。
+
+## 2026-12-06 · 支持介入管理第31步（实施中）
+
+- 恢复执行下一项support申请/独立审批UI。两案：在私有协作页里混入审批，或独立支持管理入口。选后者：未授权人员不应先进入私有页；列表只使用现有disputes/requests/grants受限投影，获批后再进入具体协作。
+- 保留现有暖底、18px正文和分隔线列表，不替换待确认的整体原型。入口分“待介入争议 / 待审批申请 / 我的有效授权”；一行一个协作，操作置右，390px下换行。选择行后在独立编辑区填写，避免每行堆表单。
+- 申请只提请求，不自动开私有内容；默认请求只读。审批人必须独立；权限拆成“读正文 / 处置争议 / 下载附件”，下载与处置分别明确勾选，均不默认开启。最终仍按现有read/resolve/files/resolve_files接口提交，由数据库决定授权。
+- 不重做已验收SQL。grants接口只返回当前有效授权，UI显示服务器提供的到期时间，不伪造过期历史；旧页面停留后的操作仍由服务器重验。网络丢响应保留同一request_id和原内容；409不自动换版本或静默批准；退出/换身份清理申请原因与审批草稿。
+- 此记录为实施决策，尚无31已发布或浏览器通过结论；以随后实际证据回填。
+
+## 2026-12-06 · 关键词管理第30步（已发布8771，未自动切换规则）
+
+- 执行已记录的第一未完成项“词库后台编辑/历史管理”，不是替换尚待确认的社区视觉原型。只新增管理员入口，继续使用现有社区会话、Origin/成员绑定与Vue壳。
+- 两案：直接写配置文件+跨进程文件锁/历史目录，或沿用PG做不可变规则版本+单行发布锁。选PG：无需赋予Web进程写服务器配置文件的能力，多进程CAS、历史与幂等可同事务完成，不新增服务或依赖。
+- 首次读取不写库，继续使用现有文件。管理员首次明确发布时，归档原配置快照，再发布新版本；此后数据库托管生效，修改文件不覆盖托管规则。历史内容只能用新版本号重新发布，不能回退指针或删除历史；数据库异常不静默退回文件规则。
+- ContentPolicy增加不可变canonical source，保留原配置中的全角词与可选字段，避免从规范化匹配词重建后摘要漂移。以相同源文本的规范化JSON摘要归档，不改历史准入事件。
+- 30迁移包含版本/单行head/幂等票据表及受限函数，应用角色无原表权限。发布锁串行化首次导入、同键重试与两管理员竞争；等待锁后重新核验身份。预览仅管理员可用，不保存样本文字，不发布规则。
+- 原生PG30已验证发布即生效、两并发仅1成功/1冲突、同键不重复、版本不可复用、历史重新起草不抹记录。补两个反例：首次发布已提交后文件坏掉，原请求仍能确认；超过一页的历史不跳过look-ahead条目。单测163项/176子测试、相关Ruff、TypeScript/Vite通过，OpenAPI220路径。
+- 真实编译Vue/Edge整体回归与管理专项均通过：管理员编辑/预览/发布、提交成功丢响应后同键确认、其他管理员先发布导致409仍保留草稿、历史仅起草不自动发布、离开取消保留草稿、退出清空管理数据；1440/390无溢出、无JS错误。修正了管理页重复标题、select的可访问名称及按钮/说明同行拥挤；预览会随样本或规则变化清空。浏览器接线首次放在help_result初始化前导致UnboundLocalError，后两次是标题定位歧义/嵌套select标签不精确，错误日志保留，修正后完整和专项退出0。
+- 8771预检两份后端与29基线一致后，应用30增量迁移并同步6个后端文件、16个社区静态文件，仅重启preview。工作区index与配置原字节未动，health/社区HTML200，真实4投稿/3成员/0提问/0私有文件保持。代码备份为/opt/shilie/static-backups/policy-management-20261206-zg4p2mf9，8770未动。
+- 实际8771 HTTP：匿名401、普通成员403、管理员200；读到原始文件规则与确切摘要，预览阻断仅测试词不产生版本，非法及同版本发布422、无残留写入。实际运行库shilie_app受限角色在事务内发布/读历史与当前版本成功，整体ROLLBACK后versions=0、head=NULL；此项是运行库角色事务验证，不冒称已提交真实HTTP发布。实际公网Nginx匿名Edge1440/390权限提示正确，无静态资源失败或JS错误。
+- 未替用户启用托管：首次发布仍由管理员明确确认，现有词库文件与放行口径未变。管理后台已可使用，但真实运营规则仍需人工维护；尚无自动内容安全服务，不把关键词当完整审核。
+- 源码事务包仅用于精确字节重构与单独副本恢复，不还原数据库。相同输入下ContentPolicy.source基线不存在、修改后保留原始规则、恢复后回到基线，三次decision均review；恢复全部原文件hash一致、修改包仍保留新功能。证据output/community-development/policy-management-20261206。其他未完成：support授权申请审批UI、真实扫描运行方案及未获授权的常驻调度，视觉原型仍待确认，整个目标不标完成。
+
+## 2026-12-06 · 第29步回填与8771关键词准入实测
+
+- 恢复时开发checkpoint仍在28；先重开29的publish/live/native/browser结果，不重复部署。29已发布到8771：support的read/resolve不再隐含文件下载权；files/resolve_files须独立批准且到期失效。实际HTTPS读授权下载404、文件授权200、过期404、自批403，清理恢复3成员/4投稿/0协作文件。源/安装两份与14个社区静态闭包已发布，工作区index未变、health/社区HTML均200，8770未动。
+- 真实PG29的四种交错已观察锁等待：扫描先改判→验收409；验收先锁定→扫描等待、后续下载423；删除先执行→交付409并回滚；绑定先执行→删除等待后409。控制scan_state只验证状态竞态，不代表杀毒引擎实扫。真实编译Vue/Edge回归含只读support下载按钮禁用，1440/390无JS错误。
+- 本轮新增8771当前版本关键词实测，不变更运行配置：普通正文201/public；明确禁止词与零宽字符绕过、仅标题违规均422/content_blocked；举报/防范上下文201/pending，原文保留；匿名及审核员通用详情404，作者详情200，审核员从独立队列可读；自审403、过期版本409，审核发布后200、再隐藏404，重放原投稿返回当前hidden且不重复写。两条准入事件的policy_version/digest与运行文件的规范化摘要严格匹配。
+- 以上走实际Nginx8771/应用/PG5433，不是Mock。只创建专用subject与UUID交集的临时成员、会话和提问，finally清理后3成员/4真实投稿/0提问/0协作文件；配置逐字节未变，未重启服务。使用合成会话，不冒充真实用户登录验收。脚本和输出在output/community-development/policy-live-20261206。
+- 初次脚本错误地把部署统一错误信封当detail对象而TypeError（退出1）；二次错误地预期审核员可直接读pending详情而AssertionError（退出1）。均清理成功；按实际契约修正验证器，不为过测试放宽权限，完整重跑退出0。最终全社区154测试/168子测试通过。
+- 用户要求“先生成原型看一下”，已交付output/community-prototype/work-help-preview-20261206/index.html及本地浏览器检查；这是无网络、无后台的演示，不是Vue迁移，不把示例分数当核验结果。新视觉方案尚待用户确认，不能直接覆盖线上页面。旧原型文件保留不替代现有开发入口。
+- 未完成仍明确保留：词库网页编辑/历史管理、支持授权申请审批UI、真实常驻扫描运行方案、到期调度（当前惰性+维护函数）；公开注册/资金未启用。不能据文字链路与测试通过声称整个目标已结束。
+
+## 2026-12-06 · 混合附件额度修复（第28步，8771）
+
+- 先对账24–26资源：24/25与本地一致；26远端资源仍用actor/target别名，本地已修为actor_member/target_member，运行库函数已是修复版。按已核对旧hash同步26源资源，不重跑治理迁移、不覆盖其他逻辑；src/site-packages迁移登记现为28。
+- 确认漏洞：add_help_file_once会合计帖子附件，但add_attachment_once不合计协作文件。新增28迁移在帖子上传中按相同minimum_charge合计help_files的成员/全局用量；两条上传路径沿用同一预算锁，不改用户额度。
+- 真PG对照（27基线→28）：先有700000字节私有文件，两个帖子上传探针在旧逻辑均created（保存点回滚）；修复后分别因成员/全站合并用量返回quota。两名成员并发争夺剩余额度只有一个created、另一个quota，合计收费1004096≤1048576。原生探针已改用受限shilie_owner持有帖子附件函数，避免超级用户属主掩盖实际权限问题。
+- 第一次运行库事务探针报help_files权限不足（psql退出3，连接断开回滚）；实际函数属主shilie_owner不是测试初始postgres。28补充只给函数属主读取bytes/uploader_id两列，拒绝函数由应用角色持有。重测运行库shilie_app真实角色：private=created/member=quota/global=quota，全部夹具事务回滚，恢复4投稿/3成员/0私有文件。函数属主无文件payload读取权，应用角色连预算两列也无SELECT。此项是实际运行库/应用角色事务验证，不是HTTP额度验证。
+- 28已在8771运行库应用并同步源/安装资源，无重启/前端变更；8770、真实待审稿、扫描放行配置未动。154测试/168子测试与相关Ruff通过，原生PG28全链通过。证据output/community-development/mixed-budget-20261206及mixed-budget-native.log。
+- 验证脚本曾因PostgreSQL SUM(bigint)返回Decimal无法JSON序列化而退出1，改为显式int，仅影响报告；并发断言本身已通过，随后完整重跑。扫描/删除/交付专项交错、support独立文件权限、真实扫描与词库编辑仍待完成，不能据本轮声称全目标结束。
+
+## 2026-12-06 · 附件验收复检（第27步，8771已验证）
+
+- 恢复任务后发现开发checkpoint落后于磁盘：24步附件、25步请求通知、26步成员治理已实现，不能重复开发。当前附件structural模式是已记录的服务器口径，本次不擅自改为clean；结构检查不冒充病毒扫描。
+- 新增community_help_file_guard.sql：交付绑定前按UUID锁附件行；验收前锁当前交付附件并重新核对扫描放行状态、正文存在和实际字节长度。失败40001/HTTP409，事务不写验收事件、不改case/version/request。保留既有clean/structural配置与历史数据。
+- 真实临时PG（26步基线→27步修复）经HTTP重现：文件交付后改判rejected，基线仍accepted；修复后409且保持submitted/version3，下载423；恢复clean后原请求成功、重放不重复。迁移重复应用通过；这些扫描状态是受控夹具，不代表运行过真实杀毒引擎。补齐旧原生探针遗漏的community_uploads依赖；第一次上传测试漏request_id得到422，修正夹具后通过。
+- 仅8771数据库5433/shilie_full_20261125应用27；实际Nginx/HTTPS HTTP同样验证409/423、状态不变、恢复后一次验收。仅清理本次UUID与专用subject交集的夹具，成员/真实投稿/协作回到3/4/0。无前端变更、无服务重启、8770未动。
+- 发布时发现服务器迁移registry仍停在23；在AST确认除MIGRATIONS外逻辑相同后补至27，src/site-packages各放27资源及缺失资源，已有24–26资源保留（26资源与本地有差异，未覆盖，后续需单独对账）。发布输出内旧资源哈希是输入payload哈希，不能当作保留文件的远端实测哈希。
+- 全社区154 passed /168 subtests，相关Ruff通过。证据output/community-development/file-guard-20261206/及file-guard-native.log。尚未专项跑扫描器/删除与验收的并发交错测试，不能把行锁源码当作该项实测；真实常驻扫描、词库编辑、支持授权独立文件权限等仍需继续。
+
+## 2026-12-03 · 社区成员治理与审计（第 26 步）
+
+- 缺口：原来只能"看成员 / 发邀请"，没有停用、改角色、强制下线，也没有留痕——一个多用户社区没有治理面就不算可用。
+- 数据：`members` 加 `status(active|suspended)`、`status_reason`、`status_changed_at/by`、`version`（CAS）；新增 `member_audit`（actor/target/action/before/after/reason/request_id）与 `member_admin_operations`（幂等票据）。
+- 命令四个：`suspend / restore / set_role / revoke_sessions`。硬规则全在 SQL：执行者必须是在职 moderator、**不能治理自己**、工作台 owner 身份永不是目标、最后一位在职管理员不可停用/降级、每条命令要 `expected_version`；`suspend` 与"降级为成员"立刻删除该成员全部会话。
+- 停用要真的生效：登录从"删邀请 + 插会话"改成 `community.member_login()` 函数，停用账号返回 `suspended` 且**不消耗邀请**（恢复后仍可用）；`return_member_invite` 也加了 `status='active'`，堵住补发邀请的旁路。
+- 接口：`admin/members`（名单含会话数与最近动作）、`admin/members/{id}/commands`、`admin/audit`；`main.py` 按 `/api/community/admin/` 前缀放行社区会话域（动态路径无法穷举），授权仍由数据库函数决定。
+- 前端：新增「成员治理」页（名单表 + 行内四操作 + 原因必填的二次确认 + 治理留痕），侧栏仅 moderator 可见。
+- 验证：单测 7 例（社区相关 144 passed）；闭环实测覆盖名单越权、停用、登录拦截、幂等、CAS、自我保护、改角色、踢下线、审计共 9 组全 PASS；页面 1440/390 无溢出。
+- 踩坑：`member_audit_page` 的 JOIN 别名与函数参数同名触发 PL/pgSQL 歧义；**前端路由加了但 `App.vue` 的 RouterView 名字白名单没加**，页面只剩侧栏——这类"渲染白名单"是隐性契约，新增页面必须同步。
+- 边界：最后一位管理员守卫实测不可达（执行者不能是自己），只有单测覆盖；审计不记读取、无导出；无 MFA 与治理配额。证据 `EVIDENCE.md` 第 13 节。
+
+## 2026-12-03 · 请求级通知覆盖（第 25 步）
+
+- 问题：通知只能挂 case 事件，`apply/update_application/withdraw` 又不 bump 请求版本（连请求事件都不写），所以"有人申请了你的侠道帖"作者永远看不到。
+- 表改造：`help_notifications` 加 `request_event_id` 与 `request_id + kind`，`event_id` 可空，约束改为 `num_nonnulls(event_id,request_event_id,request_id)=1`；直接通知必须带 `kind`。
+- **关键取舍**：申请类不 bump `help_requests.version`——那是作者的乐观锁，bump 会让作者正在写的发布/选人/关闭立刻 409。所以申请走"直接通知"，审核/关闭走"请求事件通知"。
+- 收件人：`apply/update_application/withdraw/review` → 需求作者；`close` → 仍有效的申请人。`select/decline/cancel_selection/accept` 已有 case 事件通知，不重复。
+- 列表：`help_notifications_page` 三段 UNION，新增 `request_id` 列；前端按 `case_id` 分流到协作工作台或侠道帖详情，并补 5 个 kind 文案。
+- 验证：单测新增 6 例（社区相关 136 passed）；闭环实测申请后作者未读 +1、`kind=apply`、申请人看不到自己的动作、关闭后申请人收到 `close`；页面 4 条混排、链接正确、1440/390 无溢出。
+- 边界：落选者通知未做（需通知自带语义）；直接通知的 `new_version` 为 0。证据 `EVIDENCE.md` 第 12 节。
+- 反思（写进记忆）：上一轮"顺手清 ruff 债"的 `--fix` 把 `lambda: {}` 改成 `dict`，FastAPI 直接在路由注册时炸——自动修复必须先跑测试再决定，不能只看 lint 变绿。
+
+## 2026-12-03 · 私有协作附件闭环（第 24 步）
+
+- 需求：协作交付要能带文件，但只有本 case 双方可见，且"未通过安全检查就不给"。
+- 数据：`community.help_files`（case/uploader/filename/media_type/bytes/delivery_id/scan_state）+ `community.help_file_content`（payload）。两张表不给应用角色直接权限，只经四个 `SECURITY DEFINER` 函数：上传（幂等、每 case ≤6、与帖子附件共用字节预算）、删除（仅上传者且未被交付引用）、列表（元数据）、下载（授权 + 放行判定）。
+- **放行口径显式化**：session GUC `shilie.attachment_release`。默认 `clean`（只认扫描 `clean`，fail-closed）；`structural` 用于本机没有 clamd 的场景，允许"结构校验通过"的文件以 `unscanned` 流转，下载带 `X-Scan-Status`、页面标注"未做病毒扫描"。代码默认仍是 `clean`，8771 显式配置 `structural`。这是本轮唯一的口径变更，写在 env 里可回退。
+- 交付闸门：删掉第 23 步的 `file delivery not enabled`，改为逐文件校验（本 case + 本人上传 + 未绑定 + 已放行）后写 `delivery_id`；不满足返回 `40001`。替换用 DO 块定点字符串替换 + 前后结构断言，拒绝装出坏函数。
+- 复用而非新建：上传校验抽成 `platform/community_uploads.py`（帖子附件与协作附件同一套规则）；扫描器 `scan_one` 兼扫两张表，仍由 `scripts/community_scan_batch.py` 手动批处理驱动，**没有新增常驻进程或定时任务**。
+- 契约补盲：`build_schema` 之前不打开问题/协作开关，快照里没有 help 端点；本轮打开后 172 → 214 paths，新端点进入漂移检测。
+- 验证：单测 12 + 11 例新增（社区相关 130 passed）；DB 闭环 11 项全 PASS（含 `clean` 口径下 `quarantined`、已绑定文件 `locked`、复用已绑文件 `40001`）；HTTP 边界 10 项全 PASS；页面 1440/390 无溢出。证据 `output/community-development/acceptance-8771/EVIDENCE.md` 第 11 节。
+- 边界：`structural` 不是扫描通过；无预览、无隔离区管理界面；帖子附件口径未变（无 clamd 时仍不可下载）。
+
+## 2026-12-03 · 台账采样开关（省库但不造假告警）
+
+- 动机：台账默认全量入账，放量后库增长快；需要一个"关小入账量"的开关，但不能因为采样本身把模块判成问题。
+- 开关 `REQUEST_LEDGER_SAMPLE=all|problem`（默认 `all`，行为不变；填错回退 `all`）。`problem` 只保留 `status>=400` 或耗时 ≥ 留意档（800ms）的请求，其余丢弃并累加 `sample_skipped`。
+- 判定点集中在一处：`RequestLedger.should_record(status, duration_ms)`；中间件不变，采样不碰热路径之外的东西。
+- **口径保护**（本轮关键设计）：采样后集合是"错误+慢"的有偏样本，错误率必然接近 100%、p95 必然慢档。因此 `_health(sampled=True)` 只按 5xx 次数判定，跳过错误率与 p95 两条规则；`modules[].error_rate`、`modules[].p95_ms`、`totals.error_rate` 返回 `null`，`summary.sampling{note}` 显式说明，页面显示 `—` 而非 `0%`。
+- 前端：采样时顶部出现中性提示条 `.ledger-sample`（土黄，与红色"需要关注"条区分），写明模式、已跳过条数、"错误率与 p95 不代表全局"。
+- 验证：单测新增 `SampleMode` 5 例（全文件 14 passed，加限流契约 25 passed；`ruff check src` 干净）。8771 实测切 `problem`：3×200 被跳过、3×404 入账，`community` 3 条 404（100% 错误率）**health=ok**，`summary` 再打一次库行数 55→55 不变、`sample_skipped` 3→6；页面 1440/390 提示条与 `—` 正确、无假徽标；切回 `all` 后错误率 `0%`、p95 `156ms` 恢复。注入记录已删，台账 52 行。
+- 边界：被跳过的请求不留任何痕迹（只有计数），事后无法补查明细；`sample_skipped` 是进程内计数、重启归零；不做固定比例采样（小流量下会随机漏掉错误）。证据 `output/community-development/acceptance-8771/EVIDENCE.md` 第 10 节。
+
+## 2026-12-03 · 台账问题判定与告警阈值
+
+- 诊断页从"列数据"升级为"直接指出可能的问题"：每个模块按窗口给出 `problem / attention / ok` 三档，顶部汇总「需要关注：模块（原因）」。
+- 规则（服务端算，阈值走 env）：`problem` = 5xx ≥ 3 次 或 错误率 ≥ 50%（≥5 条样本）或 p95 ≥ 2000ms；`attention` = 出现 1 次 5xx 或 错误率 ≥ 10% 或 p95 ≥ 800ms。`REQUEST_LEDGER_ALERT_5XX / _ERROR_RATE / _ALERT_SLOW_MS` 可调。
+- 不做常驻告警：用户明确不新增定时任务，因此只在页面查询时计算，不发外部通知。
+- 验证：单测 `HealthLevels` 3 例（全文件 9 passed）；8771 注入 6 次 404 → 社区判定 `problem`（错误率 100%），页面出现告警条与「问题」徽标，1440/390 无溢出；验证后删除注入记录，回到 `attention=[]`。
+- 边界：单窗口聚合、无趋势与连续失败计数；低流量下 5xx 按次数判定偏保守。证据 `output/community-development/acceptance-8771/EVIDENCE.md` 第 9 节。
+
+## 2026-12-02 深夜 · 请求台账与回执（按模块看问题）
+
+- 需求：能快速看到每个模块可能的问题，并能下钻到单条请求与回执。
+- 表 `public.request_ledger`（request_id/module/method/path/status/code/duration_ms/actor_kind/at），索引 `(at)`、`(module,at)` 与错误部分索引；保留 7 天，后台每小时分批清理。
+- 采集：**最外层** ASGI 中间件（限流 429、鉴权 401、压缩响应都能入账），热路径只入内存队列（上限 5000，满则丢弃计数），后台每 2 秒批量落库；失败回队计数，不影响业务。业务码来自统一错误信封新增的 `X-Error-Code` 响应头，不解析响应体。
+- 隐私：只记路径模板与身份类别（owner/member/anonymous），不落 cookie、令牌、IP、正文。
+- 接口：`/api/admin/request-ledger/summary?window=15m|1h|6h|24h|7d`、`.../requests`（模块/仅错误/游标）、`.../requests/{request_id}`（回执 + 处置提示）。诊断页新增「请求台账 · 按模块看问题」：窗口切换、模块行、点模块看明细、点错误看回执；台账不可用展示原因而不是 500。
+- 实测（8771）：200/404/403 入账且 summary 聚合正确；未登录 `/api/knowledge` 的 401 入账且 `request_id` 与响应头一致（此项促成把台账从 Tracer 内层移到最外层，并让 Tracer 复用它生成的 request_id）；诊断页 1440/390 无溢出、0 JS 错误，模块筛选与回执可用；`test_request_ledger.py` 6 passed；OpenAPI 172 paths、前端契约 80 条一致、ruff 0。
+- 部署坑：`index.html` 的 `./assets/` 在根路径会 404，须改写为 `/static/vue/assets/`（本轮先漏后补）；`closure.txt` 的 CRLF 让远端校验把所有文件判为 new，改 LF 后修正。
+- 边界：未做采样（个人量级可接受）；无分区/归档；未发布 8770。证据 `output/community-development/acceptance-8771/EVIDENCE.md` 第 8 节。
+
+## 2026-12-02 深夜 · 恢复演练、备份补齐与混合负载
+
+- **恢复演练（当前 23 步 schema）**：现做 dump → `template0` 一次性库 → `pg_restore --single-transaction` → 逐表行数 + 关键表 md5：**59 表全一致、8 张关键表 md5 全一致**，17 张 `help_*` 表出现在恢复库；probe 库用完即删。向量列沿用旧口径只看行数/维度，不做全向量文本 md5。
+- **备份缺口（已补）**：定时备份最近一份是 03:30，早于 16:08 的 19–23 步迁移，**不含 questions/help_* 表**。已立即执行一次 `shilie-backup.service`（22:18，3.3MB，含 17 张 help_* 与 questions），明早起定时备份自然覆盖；不改备份策略。
+- **混合负载**：20 名一次性成员 × 100 读 + 5 写，并发 8：2005 请求全 200/201、**0 个 429、0 个 5xx**，p50 32ms / p95 44ms / max 128ms（8.5s，≈236 rps）。既验证 6.2 分桶修复在正常负载下不误伤，也说明短时回环不等于公网 SLA。
+- 过程失误如实记录：dump 落在 root 700 目录导致 `pg_restore` 读不到，改 `/var/tmp` 后成功；脚本先删后 stat 的顺序错误也修了。
+- 边界：未复跑历史 300 冷连接 1.5s 门槛；附件/大文件、词库后台编辑仍未覆盖。证据 `output/community-development/acceptance-8771/EVIDENCE.md` 第 7 节，脚本 `restore-drill.py`、`mixed-load.py`。
+
+## 2026-12-02 夜 · 409 细分与限流分桶（验收第二轮）
+
+- **409 细分**：同 `request_id` 换正文原先返回 `VERSION_CONFLICT`。诊断发现存储层把 psycopg2 异常包成 `StorageError`，`exc.diag` 取不到（日志实测 `DIAG23505 '' StorageError`）；改为从 `__cause__` 取 `diag`，并按 SQL 文案区分 `request* conflict` / `operation key conflict` → `409 request_conflict`，审核/版本冲突仍用通用 409。现状：同键换正文返回 `request_conflict`，矩阵其余 8 项不变。
+- **限流分桶（真实缺陷）**：`COMMUNITY_MEMBER_READ_PATHS` 只含旧 7 个路径，问题/侠道帖/通知/my-participation/cases 等新读接口只按 IP 计额。实测：成员 A 第 588 次 429、另一成员 B 首次即 429、匿名同 429。新增 `community_member_read()`（精确集合 + `/questions/`、`/help-requests/`、`/cases/`、`/support/` 前缀），匿名或无效会话仍按 IP。
+- 重测（重启清空计数）：成员桶第 601 次触发、另一成员 200；匿名桶第 598 次触发、匿名打满后成员仍 200。单测新增 `MemberReadRoutingContract` 2 例，本机 `test_rate_limit_bounds.py` **11 passed**。
+- 发布：`community_questions.py`、`community_help.py`、`rate_limiter.py`（src+site-packages），备份 `community-20261202-2145/`、`community-20261202-2205/`；8770 inactive、index.html 未改、健康 200；终态 4 posts / 0 questions / 0 help / 3 members。
+- 边界：429 仅单机回环验证，不代表公网 SLA；较大附件、长期容量、恢复演练、词库后台编辑仍未覆盖。证据 `output/community-development/acceptance-8771/EVIDENCE.md` 第 6 节。
+
+## 2026-12-02 晚 · 登录态验收发现并修复「错误信封吞业务码」
+
+- 验收方式变化：首轮只验状态码，本轮用**一次性邀请走真实登录表单**，在 8771 上用 Edge 跑问题闭环与侠道帖全链（复用既有 UI 用例、未改断言），并补 HTTP 异常矩阵。正是这一步暴露出状态码正确但 `code` 被降级的问题。
+- 缺陷：路由用 `detail={"code":...}` 声明业务码，`main.py` 的 `StarletteHTTPException` 处理器只接受字符串 detail，统一降级为 `VALIDATION_ERROR`/「请求无法完成」；前端 `api.ts` 又只从 `payload.detail.code` 取码，与统一信封（顶层 code）不符。后果：内容拦截、成员变化等分支在线上都退化成通用 422/409 文案。
+- 修复（三处，均已发布）：① `http_error` 支持 dict detail，透传 code 与 message（字符串 detail 行为不变）；② 前端改读 `payload.code ?? payload.detail.code`；③ `community_help.py` 三处拦截错误补可读 message。新增单测 `test_http_exception_dict_detail_keeps_business_code`（需 PG，本轮未在本机执行，记为待跑）。
+- 结果：同一请求由 `422 VALIDATION_ERROR` 变为 `422 content_blocked` + 中文提示；异常矩阵 `anonymous_401 / cross_origin_403 / oversize_400 / same_key_409 / unknown_404 / non_author_404 / stale_409 / content_blocked_422` 全部符合预期。
+- 用例自检：矩阵最初把 6000 字当超长（真实上限 20000）→ 201 是正确行为，改用 20001 字；**不把用例写错记成产品缺陷**。
+- 已知不精确：同 request_id 换正文的 409 返回 `VERSION_CONFLICT` 而非前端已备文案的 `request_conflict`，语义可用但不够精确，列入后续。
+- 发布边界：`main.py`、`community_help.py`（src+site-packages）与重建后的社区闭包 12 文件；备份 `/opt/shilie/static-backups/community-20261202-1715/`；8770 inactive、index.html 未改。终态数据 4 posts / 0 questions / 0 help / 3 members。
+- 证据：`output/community-development/acceptance-8771/EVIDENCE.md`、`scripts/community_accept_login.py`、`scripts/community_accept_help.py`。
+
+## 2026-12-02 · 工作互助首期已发布 8771：通知读取与到期处理补齐
+
+- 范围：免费提问/回复/已解决、免费侠道帖（草稿→审核→申请→选人→双方确认→私有消息/交付/修改/验收/终止/争议）、通知、到期。资金、公开注册、外部服务均未启用。
+- 新增第23步迁移 `community_help_notices.sql`：`help_notifications_page/unread/read`（按收件人、游标、幂等 request_id）与 `help_expire_case` / `help_expire_terminations`（到期只置 `expired`，从不代验收、不改 case 状态、不产生通知）。
+- 到期取舍：`GET /cases/{id}` 与所有 case 命令在事务前先惰性清扫本 case 的过期终止请求，使「对方提出终止后到期」不再永久阻塞交付/修改；批量由 `help_expire_terminations(n)` 维护函数兜底（单条 UPDATE、不加 case 锁）。不做常驻 worker，避免在未确认调度位置前引入新进程。
+- 幂等：标记已读复用 `help_operations`，同 key 重放返回原时间戳，同 key 换行 409，非收件人 404。通知只投影 case 事件，标题仅当 request 已公开时展示，否则「不公开的协作」。
+- 前端：`NotificationsView.vue` + `/notifications` 路由 + 侧栏未读数（`community-notifications-changed` 刷新），保留 guest 提示、丢响应重试同一 request_id、1440/390。
+- 验证：本机一次性 socket-only PG16 应用 23 步，原生 `notifications_and_expiry` 全过；真实 Edge 通知页四项通过、0 JS 错误；**8771 真实 Nginx TLS** 一次性成员跑通提问直发→回复复核→采纳、侠道帖全链→通知已读→终态只读→匿名 401，清理后 4 posts / 0 questions / 0 help / 3 members。
+- 发布：只替换 8771 的 10 个后端模块（src + site-packages 双份，shilie:shilie 0660）、`config/community-content.json`、`community.html` 与社区 11 个 assets；`index.html` 未改（8bb6b875…），8770 inactive。`COMMUNITY_QUESTIONS_ENABLED=1`、`COMMUNITY_COLLABORATION_ENABLED=1` 仅写入 `/etc/shilie/preview.env`。
+- 踩坑：① 迁移 SQL 经 PowerShell 管道带 CRLF/编码，`help_support_queue` 报错并整块回滚，改 LF 文件 scp 后重跑；② 静态闭包只跟静态 import 会漏 `import("./X.js")` 动态 chunk，四个路由全落回 feed，补齐后正常；③ 清理夹具要先解除 `help_cases.current_delivery_id` 与 `questions(accepted_reply_*)` 交叉外键并临时改 `state='open'`。
+- 边界：私有协作附件仍 fail-closed；通知不含申请/审核事件；到期无常驻调度；词库无后台编辑 UI；长期容量与恢复演练未做。证据 `output/community-development/deploy-8771/EVIDENCE.md`、`output/community-development/questions-ui/{result,native-results}.json`。
+
+## 2026-12-02 · 免费侠道招募、选人及双方确认（首段真实链，未部署）
+
+- 第21步community_help_requests.sql及community_help.py落地：草稿、脱敏公开确认、独立审核、每人一条申请/撤回/更新重激活、选定一人、冻结约定、帮助者接受、未确认前拒绝/撤回并重新开放、关闭未承接需求。仅mode=free；拒绝paid和额外作者/可见性/预算字段。
+- 采用单个受限help_command分派有限命令（不是任意SQL/通用RPC）：会话确定actor，严格API模型，操作键/载荷hash与事务幂等。锁序为操作键→父需求→申请/协作，父需求行锁串行化同帖选人/确认/撤回；同请求只能一个非cancelled协作，协议复合FK限制同case。原始help_*表不给应用读取权限。
+- 公开投影不带private_context或申请明细；申请仅本人和发帖人可见。审核员只能看脱敏摘要且不能自审，无天然私有协作访问权。选定帮助者确认同一份协议后才可读私有背景；作者在selection已确认该快照。请求/协作事件与最小通知同事务保存，通知尚无UI/派送worker。
+- 默认新增COMMUNITY_COLLABORATION_ENABLED=0，且依赖questions开关；新增精确方法/UUID入口白名单，不扩大community全前缀豁免。无启动DDL，运行库未迁移，8770未动。
+- Vue HelpView提供侠道列表/草稿/详情/申请/约定/双方确认/我的参与/独立需求复核；主题行与渐进操作，不造假用户数据。未知写结果保留原path/payload/request_id冻结重试。QuestionsView补同组件路由更新离开保护，防详情→新问题时草稿直接消失。
+- 真实API→PG16全21迁移：公开/私有字段隔离、一人一申请及重放、跨帖申请拒绝、并发双选仅一个有效case、作者不能代帮助者确认、错误协议409、拒绝重开/申请主动重激活/重选保留旧case、接受与撤回并发仅一个结果、隐藏公开需求不删除既有私有协作、原始表拒读均通过。
+- Edge→编译Vue→真实API/临时PG全链通过：草稿仅自己、公开审核不见私有背景、申请/选人/帮助者确认、选择已提交丢响应后同case重放、确认后才见私有背景、我的参与、1440/390零溢出；保留提问/回复/采纳全回归。追加真实cookie失效→401保留草稿、同成员重新邀请登录保留、另一成员登录清空，零JS错误。output/community-development/questions-ui/result.json是实际浏览器断面，仍不是8771/Nginx部署验收。
+- 全社区121 passed / 144 subtests、所改Python Ruff0、vue-tsc/Vite build通过。修正验证脚本Windows通配符不展开（exit4，无测试执行）及新版FastAPI_IncludedRouter无path导致两子测试失败（exit1）；改为PowerShell枚举文件和实际HTTP404断言后通过。未安装依赖。
+- 未完成：草稿/公开需求正文编辑；消息/文件与扫描授权、交付/修改/验收/终止争议、通知读取及到期worker、词库后台编辑、仅8771发布及全量验收。当前active页面明确说明后半段开发中，不把本段当完整目标交付；原型视觉继续待反馈。
+
+## 2026-12-02 · 回复闭环接入Vue并经真实Edge验证
+
+- QuestionsView接回复/独立复核/按版本采纳与重新打开，useQuestionDiscussion将草稿放在父页面生命周期内，刷新问题状态不清空回复草稿。主业务默认关闭，未部署8771。
+- 新增回复复核入口；前端仅给问题作者当前公开回复的采纳操作，实际权限仍由数据库约束。未知写结果冻结原载荷与request_id，准确重放；显式注销清空回复草稿，异步结果检查成员与页面身份。
+- Edge→编译Vue→真实API→临时PG16（全20迁移，异常包装）通过：待审回复仅作者可见/问题作者不可提前看、独立审核公开、丢回复响应重试同ID、丢采纳响应安全重放、版本2采纳/重开、刷新保留草稿、注销清空及非作者无采纳控件；1440/390无溢出，无JS错误。result与截图在output/community-development/questions-ui；非8771线上验证。
+- 首次浏览器运行5秒断言在详情仍读取时超时，退出码1且实例清理；未发现后端异常。显式等待上限改为15秒（API自身12秒超时不变），重跑完整链通过。不能据此声称线上LCP/延迟已达标。
+- 下一步：侠道帖的草稿、公开审核、申请、选人、双方约定和私有读取边界。原型视觉待反馈，不扩大为整站改版。
+
+## 2026-12-02 · 回复、独立复核与版本采纳后端
+
+- 新增第20步community_question_replies.sql及community_question_discussion.py，使用question_replies/question_reply_versions具体表名，避免误认为早期设计实体已在库中。仅显式迁移，未在运行库执行。
+- 回复正文经现有策略检查，阻断不落库；允许/存疑回复均先pending，不擅改用户尚未确认的回复审核规则。只作者可见待审回复，问题作者也不能提前看到别人的待审回复；独立moderator不能自审。
+- 回复复核产生新不可变body版本，采纳限定问题作者、同问题、当前public版本。重新打开需说明；隐藏已采纳回复时在同一父问题锁事务里清空采纳、state=open、version+1并追加事件，原始快照保留。尚未开放回复编辑接口。
+- 包装异常兼容已补：真实RecordStore.StorageError的cause回归8场景；原生探针包装真实PG异常再做完整HTTP流程同样通过。不会因存储层包装把409/403误变500。
+- 临时PG16全量20迁移+现有社区认证挂载验证通过，含8并发幂等、回复待审/作者权限/审核重放/旧版本409/非作者404/隐藏自动撤销已解决。社区117项/108子测试通过，Ruff0。未连接运行库，临时实例清理。
+- 下一步只把功能接Vue并测完整浏览器链，不因原型演示而声称完成侠道。原型布局仍待用户反馈；8770及真实资金不动。
+
+## 2026-12-02 · 用户要求先看原型
+
+- 独立交互原型output/community-prototype/index.html包含方法/提问/问题详情、侠道申请选人、约定/交付/修改/验收等布局。明确演示标识，不连接业务、不持久化、不收款，不替换Vue源码或宣称功能齐备。
+- 保留暖色、增大正文、主题行布局；主侧栏不重复列出社区内部四个tab。1440及390实际Edge检查通过，截图已生成，原型交互无JS错误和手机横向溢出。
+- 在用户插入原型请求前，免费提问Vue和问题复核已实现，19步迁移已在临时PG16应用；Edge经本地SSH隧道访问编译Vue+真实API+临时PG，正常公开/阻断保留输入/作者待审/审核后公开/提交成功丢响应后同ID重放/注销清空输入均通过。这不是8771线上验收，临时实例与隧道已清理。
+- 待续：生产RecordStore包装异常cause映射已修但尚需回归补测，本轮新增脚本Ruff导入尚待收尾；回复采纳和侠道仍未实现。原型反馈不等于已确认视觉最终稿。
+
+## 2026-12-02 · 免费提问后端与真实PG隔离验收
+
+- 新增community_questions.sql及community_questions.py，body必填、title可选，策略public/pending/blocked，标题与正文使用同一个规则快照。blocked不持久化正文；allow/review记录受限规则version/digest/rule IDs，不向作者返回词库细节。
+- submit_question使用(author_id,request_id)唯一键和服务端内容摘要，同请求重放200，同键不同内容409。读函数内做author可见性、游标/ID及条数限制，不先全表生成集合。应用只获函数EXECUTE，原始question/audit表不给SELECT。
+- 沿现有community.session封装挂载；main新增精确路径/UUID详情入口判断，开关COMMUNITY_QUESTIONS_ENABLED默认0。第19步显式迁移，未启动自动DDL，未应用运行库。
+- 原生验证scripts/community_questions_native_probe.py使用仅私有socket临时PG16，已有库依赖只读预载后降权postgres再运行，未连接运行应用库。实际TestClient→现有community挂载→PG函数：公开/作者待审/旁人404、blocked不写、8重复并发仅1帖、冲突409、坏配置503、过期401、原表拒读均通过，临时实例已清理。这不是Nginx/TLS或线上浏览器验收。
+- 错误与修正：原指定venv解释器sudo不允许，允许的系统Python缺依赖且postgres不能读库目录；改为已有允许的管理员Python只读预载库后立即降权，不改任何sudo/目录权限、不安装。补齐lazy framework预载后测试通过。迁移数测试18→19是有意新增，Ruff导入/脚本检查项已修正。
+- 当前社区116 tests/92 subtests通过，Ruff0；下一步Vue问答页和问题审核入口，回复/采纳/侠道全目标仍未完成，尚未部署。
+
+## 2026-12-02 · 已授权进入开发：免费提问策略模块
+
+- 用户明确授权开发并设置目标，新目标覆盖免费问题/回复/已解决与侠道帖非资金协作闭环；旧架构checkpoint的“等待实施”已被本次授权取代。进度入口docs/COMMUNITY_DEVELOPMENT_CHECKPOINT.json。
+- 本步新增domains/community_policy.py、platform/community_policy_loader.py和config/community-content.json。沿用现有扁平domains目录，小模块先落地，避免为过滤器一次重组整个目录。
+- 三态决策、规范化、完整词/短语匹配、存疑上下文、复杂度上限、不可变规则快照、坏配置fail-closed及规则版本/digest已实现。规则不支持任意regex，避免配置导致回溯DoS；英文词只分词一次，避免逐规则重新编译。
+- 已新增两文件18项测试，连同8项原社区回归为26 passed/19 subtests passed；Ruff0。首次使用Miniconda缺pytest，改用工作树已有.venv，无安装；新测试先报模块不存在后实现通过，首次Ruff3条导入顺序已修复。
+- 本步尚未接入questions路由/入库/页面/后台词库编辑，未运行数据库迁移或部署，不声称免费提问已上线或安全全面通过。原有未提交变更保留，8770及真实资金不动。
+
+## 2026-12-02 · 免费提问直接发送与关键词检查
+
+- 用户明确免费提问直接发送，不走逐条人工预审；正常内容经服务端基础检查立即公开，明确阻断拒发，存疑内容说明待复核。基础输入为正文，诊断字段可选。
+- 关键词规则后台配置、版本留痕，避免简单词语包含误伤；前端提示不替代后端检查，保留限流/举报/事后治理。附件仍扫描后下载，不把关键词当文件安全验证。教程、回复、侠道帖审核此次不变。
+- 已同步产品、接口和数据模型文档；仅设计调整，尚未修改运行服务。
+
+## 2026-12-02 · 个性化难题互助：完整架构设计第一版
+
+- 补充审查完成：[架构反例审查](docs/COMMUNITY_ARCHITECTURE_REVIEW.md)、[机器清单](docs/COMMUNITY_DESIGN_CONTRACT.json)。修正单非取消case唯一约束、同版本采纳/方法快照、终止请求、support权限、签名URL撤销窗口、文件预算实体及作者选人确认语义等13类缺口。离线结构检查148项通过、6状态13转移；不当作API/SQL/性能实测。设计范围已交付，业务实施及支付仍待相应确认。
+
+- 用户授权设置持续设计目标。选择现有Vue/FastAPI/PostgreSQL上的模块化单体+独立worker，不另起论坛框架或首期微服务。文档：[架构](docs/COMMUNITY_ARCHITECTURE.md)、[数据模型](docs/COMMUNITY_DATA_MODEL.md)、[接口与验收计划](docs/COMMUNITY_DELIVERY_PLAN.md)。
+- 核心为通用方法无法落地时的个性化澄清、选人协作与结果核验；免费知识和自助不是强制付费前置。先非资金闭环，支付需单独准入，预算不等于担保款。
+- 本轮只读核对源码：community hash路由/App.vue集中状态、main.py精确入口白名单、18步显式迁移、独立community会话、1MiB bytea附件、线程池。文档按现状给出增量边界，不声称新模型或权限已实现。
+- 规划覆盖关系与复合外键、单有效case、版本/幂等/行锁、私有交付授权、事务outbox、AI隔离、冷/热混合容量、对象存储迁移、异机恢复、灰度回退及真实支付门槛。1000用户/300在线和大数据是待实测目标，不写成已支持。
+
+## 2026-12-02 · 工作互助社区与江湖侠道帖：分阶段开发授权
+
+- 用户确认先建设可用部分、逐步开发，并要求更新文档及提供参考网站由其挑选。新规格见 [工作互助与侠道帖开发规格](docs/COMMUNITY_XIADAO.md)。此决策不代表代码、真实支付或线上已完成。
+- 路线：免费方法与求助 → 公开申请、选人后双方确认的免费试协作 → 支付条件确认后有限真实交易 → 授权案例沉淀。不是多人先交完整作品后选奖。
+- 首期沿用Vue社区、现有身份/审核/附件边界，仅测试8771；不建充值钱包、不收取真实悬赏、不动8770。主侧栏保留L1/L2，社区内部承担讨论和协作详情；列表优先主题行而非大卡墙。
+- 已确认产品方向与待确认项分开：开发方向已授权；页面视觉参考、支付接入/费率、真实资金规则仍待确认。先核对现有领域和权限，不先照抄第三方整站或承诺托管。
+- 旧长期目标此前已被用户清除，不自行重新创建；既有性能与备份证据保留其原边界，不作为新协作功能验收。
+
+## 2026-11-30 · 工作台首页排版：取消大卡特化 + 数字口径修正
+
+- 问题：原布局 `.category-grid` 用 `1.24fr 1fr 1fr` + `.category-card:first-child { grid-row: span 2 }`，让「求职」独占 2 行放大 38px 标题，但求职只有一个顶层模块，导致**大卡空荡、右侧 4 卡拥挤**；且卡片与 hero 统计都只数顶层模块，把「31 项功能」显示成「13 个模块」。
+- 改法：**五类平权**——去掉 `:first-child` 的三处特化（span 2 / 48px 图标 / 38px 标题 / `grid-column` 覆盖），改 `display:flex; flex-wrap:wrap; justify-content:center` + 每张 `width: calc((100% - 34px)/3)`，得到每行恰好 3 张、余数行自动居中；`min-height:150px`、`padding-top` 收紧，模块数用 `margin-top:auto` 贴底对齐。
+- 数字口径：卡片由「N 个模块」（数顶层）改为「N 项功能」（`category.modules.length`），求职 10 / 知识 5 / 规划 5 / 助手 6 / 系统 5；hero 统计同步改「5 分类 · 31 项功能」。
+- 踩坑记录：`flex: 0 1 calc(...)` 时「规划」卡被内容撑到 265px（其他 262.7px），`min-width:0` 未完全压住；改 `flex: 0 0 auto` + 显式 `width` 后 1440 下五张严格等宽 376px、同高 175px。1100px 仍有 2px 级亚像素差异，肉眼不可见，不为它继续加特化。
+- 响应式：≤760px 两列（`width: calc((100% - 12px)/2)`），≤425px 单列；三档实测 0 横向溢出，下方「今日到期/最近笔记/提示词优化」不受影响。
+- 证据：`ui-audit/layout-1440.png` / `layout-1100.png` / `layout-390.png` / `layout-full.png`，验证脚本 `ui-audit/verify-layout.py`（实测行数、每张宽高、余数行左右间隙相等）。
+
+## 2026-11-30 · 求职板块收尾：真实简历产出 10 条话术 + 两处体验修正
+
+- **私有文件核对结论**：`data/local/` 下 `skills/`、`skill-imports/` 为空是**正常的**（`agent_profile` 无 `skills` 字段，从未导入过技能）；私密区 5 条 wish + 3 条 diary 的 `data` 全部非空，内容存在记录密文里，`private-vault.json`（252B）只存口令校验，不承载正文。迁移缺口**仅**原 `简历-副本预览.pdf` 的解析正文一处，已由真实简历替代解决。合成简历残留文件已清理，`resumes/` 现只剩真实简历。
+- **10 条话术全部生成**（10/10 岗位覆盖，0 条无简历依据）：真实简历 × 真实 JD，逐条附 JD 与简历原文依据。代表样本——阿里云「…发现模型替换 sys.exit 伪造门禁通过后，补充策略扫描进行拦截；并用 pytest+CI 门禁锁定回归」；滴滴「…Function Calling 的 Schema 校验、轮数超时与人工确认，接入 3 个 MCP 只读工具…191 项 pytest」。
+- **10 条提案已进审批台**（`awaiting_confirmation`，额度 0/20 未计用），**未批准、未执行**——执行必须人工逐条确认。
+- **两处体验修正（走查发现）**：
+  1. 审批台原样渲染 UTC ISO 时间（`2026-11-30T09:26:08.899937+00:00`），改为本地可读「提出 2026-11-30 17:26」。
+  2. 「今日额度」原用 UTC 日期，与求职周报的 +480 口径不一致；改为按 `web.boss.timezone_offset_minutes`（默认 480）算自然日。**这是潜 bug**：台北 8 点前操作时 UTC 仍属前一天，额度重置时点会错位；当前两口径碰巧同为 11-30，不掩盖该修复的真实作用。
+- 部署：`boss_actions.py` / `boss_scripts.py` / `jobs.py` 两处源+安装副本、静态 53 文件、`config/web.yaml`（含 `web.boss` 七项）、扩展 zip；`main.py` 仍 95bde651、community 未动，备份 `/opt/shilie/static-backups/boss-tz-20261130-172944`。13 项动作逻辑测试重跑全过。
+- 求职板块 8 页真实数据走查：0 JS 错误、0 横向溢出；流水线画布 4 阶段 + 6 关联节点、简历页正确显示真实简历「有解析正文」、证据对照能列出 10 岗位要求、预面试具备运行条件（有正文简历 + 有 JD 岗位）。
+
+## 2026-11-30 · Boss 话术生成（方案 B：批量 + 带出处 + 防编造闸门）
+
+- 取舍：不做图编排（当前链路无分支，单轮调用即可；C-full 图能力已验收，等出现多步骤/分支再上）。选批量生成，因为省时间的价值在批量；核心风险是模型编造经历，因此用**服务端硬闸门**而非提示词约束。
+- 闸门机制：模型只能从服务端给定的编号片段（JD ≤6 段、简历 ≤8 段）里选依据，必须返回 `jd_refs` + `resume_refs`；**`resume_refs` 为空即判 `missing_resume_evidence` 丢弃**，编号越界/非整数/非 JSON 一律判无效。依据正文由服务端回填，模型不能伪造。
+- 降级：单次 512 输出 / 20 秒 / 2 并发（与社区摘要同档）；`model_busy`/`model_timeout`/`output_limit`/`provider_*`/`jd_missing`/`lead_missing`/`no_match` 逐条给 reason_code，单条失败不影响其他岗位，不重试到过。
+- 草稿池：`agent_session` 的 `data.kind="boss_script"`（沿用不新增 kind/表的口径），存 `content/why/jd_evidence/resume_evidence/resume_id`，幂等键 `类型:岗位:话术`；草稿不是动作，仍需「加入审批台」→ 人工确认才执行。
+- 前后端：新增 `platform/boss_scripts.py` + `POST /api/jobs/boss/scripts/generate`、`GET /api/jobs/boss/scripts`；前端 `BossScriptPanel.vue`（勾选岗位/类型/HR 消息 → 生成 → 草稿池带出处展开 → 加入审批台）。模型连接复用 `context.search.connection`（与检索同一实例）。
+- 验证：18 项纯逻辑（含无依据/越界/散文/类型错/降级/无简历 五类反例）全过；合成简历链路验证通过后，**改用用户真实简历跑出真实结果**（见下）。
+- **真实简历已上传**（2026-11-30）：用户提供 `E:\resume\简历-AI-Agent方向.md`（4148B），经真实 multipart 接口上传并解析成功（title「简历-AI-Agent方向（2026-11）」）。正文缺失的旧记录（`52a0c5a1…`，迁移未带上私有文件）已归档，避免页面显示「有解析正文」却读不到。
+- **512 预算的真实原因（实测修正）**：`deepseek-v4.1-flash` 的 reasoning 占 376–785 token，512 额度下正文只剩约 120 token，两岗位直接 `output_limit`。对照 6 组（512/1024/1536 × thinking 默认/disabled）：关掉思考后只需 108–130 token，`finish_reason=stop`，且话术更贴岗位原文、credit 从 0.15–0.26 降到 0.04。因此**默认关闭思考**（仅对精确匹配 DeepSeek 的模型发 `thinking` 字段，不改共享连接），预算仍 512，不靠调大额度掩盖问题。
+- 真实结果（3/3 成功，全部带 JD + 简历原文依据）：福建奇鹭「RAG 问答与自动编码工作台 + Schema 校验 Function Calling + 大三可实习」；阿里云「Coding Agent …抓到模型替换 sys.exit 伪造门禁并补策略扫描…pytest+CI 锁回归」；滴滴「Function Calling Schema 校验 + 3 个 MCP 只读工具 + 191 项 pytest」。3 条草稿保留在草稿池供人工挑选。
+- 配置：`config/web.yaml` 新增 `web.boss`（daily_greet_limit 20 / daily_reply_limit 50 / script_concurrency 2 / script_timeout_seconds 20 / script_max_tokens 512 / script_deepseek_thinking disabled），本地与服务器同步（备份 `/opt/shilie/static-backups/web-yaml-20261130-163634`）。
+- **发现的迁移缺口（需用户处理）**：库里原 `简历-副本预览.pdf`（document_id `52a0c5a1…`）标着 `parsed`，但 `data/local/resumes/` 在迁移时未带上，正文文件缺失。**不是本功能的 bug，是私有文件没迁全**；本轮已用真实简历重新上传解决该岗位，其余 `data/local/` 私有文件未逐一核对。
+- 边界：话术是单轮生成，不做多轮追问改写；未做话术质量打分与 A/B；模型未联网（离线可复现）。
+
+## 2026-11-30 · Boss 自动动作（打招呼/回复）接入 C-lite 门禁
+
+- 取舍：不引入 ghost-job 这类外部成品（数据时列看不到、非商业许可），也不改远端旧 lineage 的 main.py；在 `jobs.py` 内新增动作端点，复用 C-lite 门禁的**数据契约与语义**：提案存 `agent_session`（私有审计，data.kind="boss_action"，不新增 record kind / 表，避开 DB CHECK 漂移），状态 `awaiting_confirmation → approved → executed/rejected/failed`，version CAS 防重复确认/回执，精确确认文案 `确认执行该 Boss 动作`，预算按自然日 greet/reply 分别计数（默认 20/50，可由 `web.boss.daily_*_limit` 覆盖）。
+- 执行体在浏览器扩展：时列页 `content-app.js` 同源拉 approved 提案入队（撤销保护：不在 approved 的队列项清掉）；Boss 页 `content-actions.js` 只执行队列项，随机停顿/8–14s 轮询/一次一个；执行回执写 storage，时列页同源上报结案。Boss 页不跨域访问时列 API（protect 拒绝）。
+- 后端：新增 `platform/boss_actions.py`（BossActionService：propose/confirm/receipt/list，幂等键 action+lead+content），`jobs.py` 新增 4 端点 `/api/jobs/boss/actions[/.../confirm|receipt]`。lint 0；纯逻辑 13 项（含错文案/拒绝/重复确认/重复回执/预算触顶/幂等/额度独立）全过。
+- 前端：`BossActionBoard.vue`（审批台：状态/话术/额度/批准拒绝/新建提案/扩展拉取），嵌入 `JobBossSyncView.vue` 顶部；构建通过。
+- 部署：与上次同边界——只替换两处 source + site-packages 的 `jobs.py`、新模块 `boss_actions.py` 两处、workspace 静态闭包 53 文件、扩展 zip（13257B，8 文件）；main.py 仍 95bde651、community 未动，备份 `/opt/shilie/static-backups/boss-actions-20261130-145526`。重启 health 200。
+- E2E 账号态验证：提案 201、幂等 replay、错文案 400、拒绝 rejected、正确批准 approved、重复确认 409、回执 executed、审批台渲染 0 溢出；截图 `ui-audit/boss-actions-board.png`。验收夹具（2 提案）物理清理，数据回 10 leads/0 apps/0 boss_actions/819 vectors。
+- 边界：**执行需 Boss 网页版 + 扩展已安装且在该域打开聊天页**；自动回复目前是“人工确认后把话术发到当前聊天框”，不是 LLM 自动生成回复（生成仍走时列 Agent 手动发起）；话术评分/打招呼话术优化属下一轮；为避免风控默认保守节奏，未做无人值守批量。
+
+## 2026-11-30 · Boss 直聘投递同步上线（浏览器扩展模式）
+
+- 取舍：不采用服务端抓 Boss（CDP 抓职位列表是市场调研，不是跟踪本人投递；且反爬/登录态不稳），改用浏览器扩展读用户当前页面——用户已登录 Boss 后点「立即沟通」才入队。参考 GitHub `a-xiaoyuan/lvji-tracker`（MIT）的 `content-boss.js` 选择器与事件钩子思路，重写为时列版本。
+- 关键约束：后端 `protect` 拒绝跨站写入（Origin≠Host→403），因此上报必须在时列页面上下文同源完成：Boss 页 `content-boss.js` 只入队到 `chrome.storage`，时列页 `content-app.js` 读队列同源 `POST /api/jobs/boss/sync`。不调 Boss 接口、不替用户点击。
+- 后端：`routes/jobs.py` 新增 `BossSyncEvent/BossSyncInput` 契约 + `POST /api/jobs/boss/sync` + `GET /api/jobs/boss/sync/status`；复用 `JobsService.save()` 的领域校验/乐观锁/防重，岗位按 source_url（公司+岗位兜底）查重，投递按 lead_id 查重；reply/chat 走状态机推进 following/interviewing。字段白名单， JD≤6000、events≤100。
+- 部署边界：双端 `routes/jobs.py` 原本同为 d52bfc05、`main.py` 远程为旧 lineage 95bde651（绝不能覆盖）。只替换 jobs.py（两处源/安装副本）+ workspace 静态闭包（52 文件）+ 扩展 zip；main.py/community 未动，备份 `/opt/shilie/static-backups/boss-sync-20261130-142704`。重启 8771 health 200。
+- 前端：新增 `JobBossSyncView.vue`（状态/手动同步/安装指引）、`categories.config.ts` 加 `job-boss-sync` 模块、ModuleView 注册。
+- 验证：status 200；同源 POST #1 created_leads=1/created_apps=1，POST #2 skipped=1（幂等）；漏斗 applied 0→1；页面 h1 正确/无溢出；扩展 zip 200 (10110B)。验收夹具（测试公司+投递）已用归档 API 软删除（v1→v2），数据回到 10 leads/0 apps 基线，归档 1 条留在回收站。
+- 边界：只覆盖网页版 `*.zhipin.com`；Boss 改版/加密字体可能读不出字段（读不出公司/岗位即不入队）；App 端不支持；扩展是可选入口，手动新建投递等价。`api/main.py` 仍是旧 lineage，本轮未新增路由注册（端点挂在已注册的 jobs router 内）。
+
+## 2026-11-27 · 顺序出处呈现上线，下一步必须做新任务成品
+
+- 取舍：仅加强提示已失败；再用模型判断也不能提供严格语义证明，还会增加延迟/费用。本轮选择保守的出处呈现，不声称全自动事实核验：检测显式前后关系，若该改写不能作为同一段支持原文的直接文本对应，就不把改写当操作建议；改为标注并分别展示原文，其他AI总结继续保留。正确的直接原文/空白变体不改；有效但不同措辞的表达不判为“错误”，只是保留来源供核对。该表面约束并不覆盖所有隐式顺序、否定或非时间性事实。
+- parse_summary输入仍只允许text/citations，presentation=source_order由服务端设置，模型不能伪造；不拼接多个引文制造新顺序。撤稿/改版重检保留标记或整个移除要点。保留3条/3引用/240字输入、512输出预算、20秒/2并发；完整连续段落候选仍受360/1800/40/8限界，预览与失败回退保持短句。
+- 同两份已保存真实失败回答、同输入，原版/新版/恢复副本分别保留含糊操作改写/标明原文替代且保留其他总结/恢复旧改写；这是已保存实际输出的确定性重放，不是再请求模型。正确原文、同文空白、相隔引文不能拼出顺序、英文反向关系、当前/前端/后端不误触发、标记随版本重检与拒绝伪造均测试。
+- 固定候选真实调用4.614秒，3点3引用，操作段按原序显示，方法和未验证拆文件范围仍总结；发布后实际安装模块一次4.328秒，2点2引用，准备与预览原文并置、范围保留，尚未生成任何新通知文档。部署后调用SSH caller255连接重置，先查已完成的installed-result和进程：结果存在、无存活任务，没有重跑。此前诊断ledger在print之前写EXIT0，不能拿它当最终进程退出证明；caller255与结果完成证据分别保留。
+- 8771 native/site：community_answers bd542074…、community_summary 302044a0…、main95bde651…；main只在其原生21类版本上加入社区构造参数，不上传本机旧main。显式社区DeepSeek模式默认disabled，只对精确支持的模型名发送thinking字段，不改共享连接或其他Agent；512/20秒/2并发未调大，其他模型不发厂商字段。当前社区入口c93c6002…，route30448774…、limiter、SQL18、工作台index不变，8770未动。
+- 实际Edge1440/390回放已保存的真实模型输出，分别覆盖单引用/多引用操作段；这不是公开库真人任务成功。明确区分AI改写与原文、不称实操验证、链接携带原版本；截图发现上下重复原文后仅更新前端去重，同一live PID、不重启。手机最终截图已查看，无溢出/JS错。4真实待审稿保持不变，附件0、测试成员0。
+- 本机社区/中间件113项59子测试通过。初次顺序单测遗漏“完再”而失败，补充该通用形式；四角色首轮在交换前因字节stdin与字符串SQL不匹配失败，保留原错后修正；公网和原角色未受影响。最终同一四角色扩展、精确ZIP恢复、GNU patch逐字重建、恢复真实失败样本与全部路径重开。
+- 下一步按当前实际输出和保留原文重新做出通知Word/PDF，核对两行六字段和两页排版，记录额外操作知识；不得借旧成品顶替新任务。工业级目标仍active，冷连接门槛、常驻扫描、真实任务质量/成品、较大附件、实际备份恢复及人工审核缺口不因此关闭。
+
+## 2026-11-27 · 空公开库提示已修，操作总结仍待校验
+
+- 取舍：不靠扩大引用数或继续加输出额度掩盖失败。候选保留360字/片段、1800字/来源、40候选/8来源、最多3引用，给模型的片段按原文连续段落组织；预览和失败回退仍为原短句，不拼接相隔段落。新增单测覆盖连续原文、空行边界、尾部命中、限界和来源轮转，均通过。
+- 固定自然问题/实际自动词未变，不公开待审稿：相邻片段候选在512额度下1.663秒生成3点/2引用；之后仅增强通用准备材料/前置条件/先后顺序约束的一次候选2.992秒，同样3点/2引用。但两份真实回答仍写出「合并后先逐条预览」一类歧义，把结构通过误当语义正确会误导操作，故均未发布。完整输出和不通过判定分别保留fragment-contextual与fragment-ordered文件，不反复抽样直到过；不能用旧两行六字段成品当作本次AI成功。
+- 已完成独立可验收的空库修复：仅既有ask在关键词无匹配时对public_topics做EXISTS，不计数、不读待审/私有表。确实无公开内容时preview/final统一no_evidence、empty_corpus，说明「公开技巧库暂时为空。投稿审核通过后才会进入检索。」，不请求模型；有公开库但没匹配仍no_matches。Vue只对empty_corpus隐藏换关键词提示，不取消有资料时的正常检索建议。
+- 8771实际app角色、同一问题/词原/新/恢复副本为no_matches/empty_corpus/no_matches；匿名401、模型调用0、无引用/总结，原4稿指纹不变，测试成员清理0。Edge1440/390各一次真实点击，预览与最终原因均正确，界面无溢出/JS错误，手机截图已查看。仅社区route及其JS/CSS闭包发布；native/site路由30448774594562b8c89b5ff5c11f18a660c04f4c5fd6e01f7e46ea258a7ac04d，入口a1df70c7ed09d5f315cc9e13381447fb66afdb964c185d1bb0e269c1aee4b815。工作台index、main、limiter、SQL18和两个线上AI模块保持原字节，8770未动。
+- 自动审查最初误把只读哈希保护清单认为AI上传输入，拒绝执行。通过本地AST证明包只含front/route/probe，再增加服务端守卫：两个AI文件必须等于既有发布包、前后哈希不变，静态文件仅JS/CSS/社区入口；重审通过。没有换工具绕过拒绝。两个新单测夹具问题（缺session_seconds、把owner绑定读混同普通会话）和一次cmd引号错误已分别留存并修正，未放松产品认证。
+- 本机社区/中间件109项、54子测试通过；同一四角色扩展，实际恢复副本API通过、GNU patch完整重建、所有路径重开。AI候选源码只入verification附件，绝不替换运行模块。总体工业级目标active：下一步对已保存的实际错误做有出处的操作顺序校验和反例，再固定同题模型对照；不能把这一空库修复当作AI质量或千人全量验收完成。
+
+## 2026-11-27 · 审核附件已上线，真实自然任务暴露 AI 未通过
+
+- 仅8771：审核员原先看不见附件，真实TXT投稿基线的API和DOM均缺失。既有GET reviews按21条帖子限界后，在同一SQL快照取文件名、精确字节和扫描状态，no-store，不增加公开接口或下载权限；Vue正文下加入普通文件清单，区分没有附件与尚未取得清单，窄屏长文件名可换行。
+- 原/新/恢复同输入真实app角色验证：清单缺失/完整可见/缺失，版本1→2→3；旧版决定409、普通成员403、匿名401、审核员自己的投稿排除、私有作者状态404、公开详情与待检下载404。实际Edge1440/390刷新后均显示1份及2份附件，无溢出/页面错误；截图已查看。只清理自有夹具，真实4篇仍待审。
+- 发布native/site路由SHA db14b54c9e58c3f2bdbbb84cf42ef2f0e20ca5330ccc97045809a984639603f4，社区入口SHA c67a4d93fdd6745854c038461865355248799d7c6bdf642f725fcf55504a0ec4；外网受信任HTTPS入口及4个JS/CSS逐字核对。工作台index、main、limiter、SQL18未改；只发布社区依赖闭包，旧哈希资源供已打开页面使用。权限逐文件与原记录一致（Python0660、HTML0644），不是统一强改权限。
+- 真实自然问题不提供工具名：「有一份人员名单，同版通知只换姓名、时间和地点……按姓名拆成独立文件……交付前怎么核对？」自动词为一份/人员/名单/通知/姓名，没有手工改词。现有公开库0条，preview和answer均无依据，最终no_evidence/no_matches、无结论/引用、不泄漏4篇待审稿。页面仍让用户改关键词，未正确解释空库，这是尚待修复的体验缺陷。
+- 同问题、同词、生产SQL仅替换为独立只读资料关系（shilie_app、事务READ ONLY）再调用真实模型。资料是独立整理的微软公开邮件合并/预览说明，加快速填充近似对照；没有复制待审稿或写入公开库。候选顺序优先找到两条合并资料，非仅高分的快速填充。但512额度返回output_limit；固定1536对照也output_limit，没有发布这个调大预算方案。
+- 查阅DeepSeek官方Thinking Mode文档（https://api-docs.deepseek.com/guides/thinking_mode/），其默认思考开启。为社区独立实例增加精确DeepSeek模型适用的显式候选选项，默认provider，其他模型不附厂商参数、不改共享连接。512额度关闭思考的固定单次候选返回summary_citation_count：不再输出额度失败，但仍不是合格总结。因此该本地候选尚未部署、main和服务器环境没改，不能称AI质量通过，更没有生成新的通知成品。
+- 本机社区/中间件105项、50子测试通过；它们不代替真实模型任务。四角色沿用，原/新/恢复审核证据与本轮AI成功/失败资料均保留。一次记录核验因误把HTML权限假设为0660而exit1，改为与原始元数据逐项比较，未动产品权限。
+- 下一步：在同一自然任务候选中修正片段过碎导致最多3段引用无法覆盖步骤的问题，保持512输出/3引用/20秒/2并发；固定一轮真实对照并逐条查语义，通过才最小发布。冷300连接门槛、常驻扫描、真实任务质量、较大附件负载、当前备份实际恢复和真实稿人工审核仍未完成；总体目标active，不用本步骤替代全量验收。
+
 ## 技巧交流区 · 2026-11-26 迁移后入口与权限修复、真实邮件合并
 
+- 外部原生客户端固定两轮已完成：3个同步curl进程各100新连接，总300，默认采样0、两轮间隔65秒，无服务重启/配额清空。P95=1513.7/1413.7ms，各300条正文有效、错误0、各匹配300应用日志；应用P95=602.6/455.6ms。固定结果[False,True]，不能取第二次通过覆盖第一次失败，更不能声称1500ms已稳定达标。整个持续阶段18810条日志也已精确起止区间匹配，工作阶段应用P95=4.4ms，冷段应用309.9ms；62次资源快照同一MainPID、NRestarts=0、OOMkill=0、应用数据库连接峰值8、锁等待峰值0。差值仍包含客户端/TLS/网络/调度，未把它全部归因网络。
+- 对照顺带发现旧identity-diagnostics-run.py在打印[False,True]/all_passed=False后仍exit0。已仅补本地固定轮次最终失败分支，失败或轮数不全非零；不动公网代码、不重跑两轮直到过。对实际末尾判定AST使用同一已观测[False,True]/repeat2：BASELINE退出0，MODIFIED退出1，可执行恢复包ROLLBACK退出0；范围是判定分支验证，不冒称又做三次公网压测。原脚本SHAe305ef6c5cf880491d33edf5bcf8afa05abb18d3046ae3fa9c88b9f50183e854，新91661cd615eccd89968dec59202272e669d918e886992d51de323594c528a200。本机社区/中间件101项及38子测试通过。
+- 同一四角色补入全部四轮持续诊断源码/失败与完整结果、原始逐请求JSON的路径/字节/SHA清单和外部两轮记录；GNU patch0、候选逐字重建、恢复原字节。最终重开全部原始清单并核对native/site/archive一致、uid/gid/mode一致、main/HTML/SQL18不变；4篇真实待审、附件0、自有测试成员0，运行配额600/12000、采样未设置即0，服务PID自持续验收到外部两轮始终不变，8771受信任TLS200、8770inactive。没有把旧脚本的exit0当作通过，也未宣称整体工业级目标完成。
+- 持续混合验收暴露真实私有GET误限流：第三轮约40秒时mine返回429，虽然公众topics/search已按成员分桶，mine/draft/session/reviews/attachments/status仍共用IP600预算。RateLimitMiddleware仅将这5个精确GET加入原集合，仍复用同一个数据库确认member:ID桶，600/member、12000/IP查验保护、状态容量与时间窗不变；POST/download/owner/未知路径不扩大，接口内部权限仍独立检查，不以“调大上限”掩盖问题。独立只读审查无新增阻断；当前单worker的进程内限流不等于多worker/多机全局限流。
+- 真实app角色300成员、同IP1200次相同私有读取：BASELINE600成功/600共享IP429，MODIFIED1198成功/2次真正单账号超额429，恢复模块ROLLBACK600/600；同账号另一session仍429，过期/伪造在新版401，无会话身份绕过。原限流模块SHA3bd49e0f7a0a434beda9dcfc5909270cc4aafdb6385eaa9155a952311e1b98e8，新1be10b3a36c6db6c5832e8ab4f68674e0bd7852f8c1eeaf522e618dc72515bc6。仅两套8771运行根该模块发布，main/路由/HTML/SQL18及uid/gid/mode核对不变；原生22项unittest+4项无fixture函数、本机100项及33子测试通过，8770未动。
+- 第四轮与第三轮使用相同负载SHA144247928c5c7d1398872b16dcaa320108d590fc6f0ef6c118f60c16d8dc49f7，1000临时账号/5000公开容量夹具/300有效会话，完整固定300秒，约60普通读RPS加30条真实写入/1B-TXT附件待检/移除/两次退回/改稿链及30个不同问题的真实模型请求。18810响应中200=18690、201=90、预期待检404=30，无异常状态或误429；每成员60次普通读取、所有私有列表归属与引用原文/版本校验通过，30次均ai_summary。持续普通P95=9.05ms，5个分钟窗口8.91/9.21/9.09/9.19/8.93ms，62次资源采样内存约97.8–118.0MB，未触发重启/OOM保护。仅证明同机经真实Nginx HTTPS的该工作负载，1B附件不代表较大附件吞吐；容量夹具也不是真实技巧质量验收。
+- 该轮整体仍exit1：首次300新连接P95=2133.70ms，超过原1500ms门槛，不能用持续阶段正常抹掉。历史三轮分别冷2139.39ms提前退出、冷2247.53ms且探针把0起算引用误按1起算、冷2201.56ms且真实私有GET误429；失败和对应源码均保留。第一次精确配对300日志，应用内P95=172.4ms，差值包含负载端/TLS/网络/响应调度而非可全归因网络；新版冷段同时采样负载端CPU0.8915s、应用CPU1.1956s。仅延迟失败时继续收集完整阶段，但最终仍非零；内容/HTTP/资源错误立即停止新增请求并清理。全部临时成员/附件清理，真实4篇待审稿指纹未变。
+- 已真实复现并修复退回稿移除附件后审核意见消失：原mine/read_draft假设review.version=post.version-1，附件操作增版后即失配。两个作者私有读取统一复用_AUTHOR_FEEDBACK_JOIN，取当前正文归档边界内的最新审核，仅选author_feedback；元数据变更保留建议，revise归档旧正文后旧建议不进入新稿，再审核显示新建议。拒绝无条件取最后审核的方案，避免把旧正文反馈绑到新版；公开public_review_evidence的严格版本规则未改，不新增DDL或权限。
+- 真实Edge旧页面先走投稿→上传→退回→移除→刷新，BASELINE作者列表/改稿页反馈都空；修复后1440/390px同链均保留，正文重新送审后旧建议为空，第二轮退回仅新建议，外人404/列表不含他人稿，内部rationale未出现，页面无溢出/JS错误。实际app角色配合同一HTTP输入，对1份和连续2份附件逐次移除：BASELINE空、MODIFIED逐次保留、可执行恢复包ROLLBACK空；改稿重试同版本、旧建议不串正文、二次审核B建议均通过。恢复只在模块副本运行，公网未回退；原模块SHA8027c6b58519877d65f779989694fcb13577893babc762ab207b05419df4a31b，新模块42e75af4d841cb067dc295f040a3f8e58098e55a2a9f14db6aa5e77a2d653bd8。
+- 本轮仅发布两套运行根的community.py，原生64项、本机94项及24子测试通过；uid/gid/mode、原生main、工作台/社区HTML、SQL17/18/迁移器哈希均核对，真实4待审稿指纹未变，临时成员/附件0，8771active、8770inactive。同一四角色补充原/新模块及真实探针，GNU patch0且逐字重建候选、恢复原SHA一致。浏览器探针首次子进程中文编码导致stderr读取失败，未计通过；强制子进程UTF8后暴露编辑器壳已显示但草稿尚未加载的即时count断言失败，改为等待原正文值及建议可见后桌面/手机通过，失败均保留。另不存在的旧test路径已改为枚举实际测试文件，不以缺文件推断功能缺失。
+- 小文件存储准入已补第18项前向迁移community_attachment_reservation.sql；不改历史SQL17，精确替换add_attachment_once两处存量/两处新增计额为max(bytes,minimum_charge)。默认每附件4KiB逻辑预留，环境变量COMMUNITY_ATTACHMENT_MINIMUM_BYTES可配置1KiB至1MiB，API只取服务端配置并在同一事务set_config(...,true)。保留真实字节、文件大小、3文件/帖、所有权、原字节判重及全局锁顺序；这不是物理磁盘硬上限或收费规则，WAL/表膨胀和O(N)求和仍需长期验证。
+- 真实app角色8连接对同样270个1B上传的对照：BASELINE全站/单账号均created270；MODIFIED在1MiB预算、4KiB预留下均created256/quota14，临时8KiB设置下均created128/quota142；满额重试仍原ID，删除只释放一份预留，不能双花。可执行恢复包还原函数SHA8e86b3230e04531742de10e69d203304328a6ffbf1d0b9b68acdb167bd259e3d，在临时命名空间同输入ROLLBACK均created270，随后删除；公网函数始终保留新版。4095/4096/4097B分别计4096/4096/4097；同一个真实池连接在提交及回滚后局部配置都清空。临时成员/附件/命名空间0、真实4稿指纹不变。
+- SQL17+SQL18两次执行的事务回滚探针通过，原生62项、本机92项及24子测试通过；真实Edge再走FileReader上传/丢响应重试/格式失败保留/刷新保留/外人拒绝/待检下载404/移除重放，1440/390px无溢出。增量18只落5433/shilie_full_20261125，两套运行根字节与uid/gid/mode核对一致，工作台和社区HTML都未改，外网受信任TLS200、8770inactive。原四角色扩展后GNU patch0且候选逐字重建、恢复包原字节一致，未增加扫描服务。8连接只证明配额原子性，不能代替300会话容量结论。
+- 附件本轮选择受控“先提交文字，再在我的投稿添加附件”，而非一次把文件混入正文提交或继续空按钮。复用1MiB/文件、3文件/帖及现有格式检查；新增第17项add_attachment_once/remove_attachment_once安全定义函数，按会话所有权、投稿锁、真实文件名/类型/字节判重，匹配重试先于旧版本冲突判断，不靠不可信客户端摘要。新附件仅pending，不接收客户端clean字段；移除同样幂等，已发布需先撤回，待检/退回/撤回稿可移除，原文件不受影响。
+- 上传开放前必须有存储准入：按全站advisory事务锁检查账号/全站总字节预算，默认10MiB/512MiB（含待检和被拒绝文件），仅作为当前测试服务器保护，环境变量可配，增加额度需核对磁盘与14天备份，不把它当商业套餐或缩小1000用户目标。撤销应用对附件元数据/私有字节的直接INSERT，只给限定函数执行权；按fileid返回的原文下载仍依赖已发布+clean视图。主站只精确放行三个附件端点和download，路由内部仍检查会话/本人；Nginx拟只对附件路径收紧1.5MiB请求体，不改其它备份接口。
+- 已完成38项相关单测/22子测试、Vue构建，以及真实5433/shilie_full_20261125事务回滚探针：app角色创建→原ID重放、旧版本冲突、外人拒绝、全站配额拒绝、3名额、移除和重放、元数据直接插入/私有payload读取/设置clean均拒绝；已发布附件修改拒绝，pending即使稿件发布也不能下载。事务整体回滚，未先安装运行迁移。页面候选含文件选择、失败保留、显式刷新保留选择、移除确认、导航/关闭未保存提醒，不将待检计成可下载；尚待部署及真实浏览器上传验收。
+- 附件准入及Vue入口已部署，仅增量17到5433/shilie_full_20261125；原生61项unittest通过，完整本机社区/中间件91项及24子测试通过。只在原生main精确加入附件/下载路由和预算接线，保留其余21 kinds；Nginx只给附件路径增加1536k请求体上界，nginx-t0，工作台index前后实际SHA不变，两套源/安装路径一致。部署保持uid/gid/mode，没有安装扫描依赖或启动新常驻进程。
+- 实际普通成员通过页面提交正文→选择自生成TXT/PNG→上传：真实201提交后故意丢响应，页面保留File选择；重试返回同一附件ID、post_version=2及replayed=true，数据库只有1条元数据/1份同字节payload，未重复涨版本或占名额。伪装PNG返回415仍保留选择，显式刷新状态也不丢选择；未发送的超1MiB文件在客户端拒绝，服务端第四文件409/超Nginx体积413，外人上传/移除403、状态404，待检下载404。已发布正文仍不能下载pending附件，已发布直接移除被限制，作者撤回可用；移除重放返回removed=false且子字节已删除，本地原文件SHA不变。1440/390px无溢出/JS错误，实际截图已查看。
+- 8个实际app连接并发向不同作者投稿上传各614400字节、共享预算1048576：created1/quota7，仅614400字节落库，其他请求未越额。测试使用独立临时成员/投稿，不改全站运行预算，结束成员和文件均0。旧Vue原入口及可执行恢复包解出的入口在单独浏览器加载后均无file picker，新版实传待检；这只验证界面对照，不声称旧后端在当前公开接口下仍有原私有门禁。公共站点从未回退，所有临时投稿/附件清理，真实4篇待审指纹未变。
+- 本轮四角色继续原目录：补入准入/移除SQL、真实旧/新main、社区路由、迁移器、新旧Vue依赖闭包、Nginx片段及验收脚本。GNU patch0、全部候选字节一致，原入口恢复字节与发布前快照一致。当前全站附件字节0；字节预算尚未单独覆盖极小文件的元数据条数增长，不能据此声称整个长期存储防滥用已完成。文件安全常驻、被拒/撤回附件清理策略及更大文件支持仍需后续验证。
+- AI摘要本轮选“每条结论绑定原文编号”，而非无限制自由聊天或继续仅摘句。模型最多3条/合计3段引用；服务端校验结构、整数编号、范围、文本长度与禁止模型生成URL，真实原文/帖子/版本一律由服务端索引回填。结构与版本校验不等于语义真实性，界面明确AI可能误解，不冒称内容已被证实。逐条点击进入既有版本校验详情页，不使用模型生成链接。
+- 新增community_summary.py负责格式验证及引用存活复查：一个结论的任一支撑版本失效就移除整条结论，重排其余引用编号；全部结论失效但仍有公开原句时退为明确标注的关键词结果，全部来源失效时连摘要和原句一并移除。保留无依据拒答、原文兜底、既有模型槽/总等待期限/同问合并与版本绑定缓存。缓存新增ai_summary形态，兼容旧数组返回但不把它冒称摘要。
+- 本机摘要/原文/邀请/缓存/作用域36项及24子测试通过，vue-tsc+Vite构建通过。仅发布社区依赖闭包，不发布本次重建的工作台index或工作台路由chunk；后端只涉及社区路由/答案模块/新纯校验模块，不动原生main。真实素材取微软Excel邮件合并及预览说明做限时验收夹具，不自审发布既有4篇真实待审稿。尚待新形态真实模型/来源撤回/桌面手机实测，不以单测通过声称已交付。
+- 摘要已完成实际发布与反例：原生36项unittest通过，三社区模块/5文件社区闭包在两套运行根逐字相等，工作台index按实际文件名记录前后SHA不变，TLS外网200，8770未动。真实Edge旧版为ai_evidence/摘要0，新版对同一邮件合并任务生成2条带原文编号的总结、两篇来源原句与版本正确；出处打开v=1实际原帖。等待模型生成时用作者API撤回两篇限时资料，最终source_changed、摘要及原文均空，刷新只重查原文不再生成。1440/390px无溢出/JS错误，截图均查看，夹具0、真实帖子指纹未变。独立进程用同一问题/原文/模型配置对原模块/新模块/可执行恢复模块实测：ai_evidence摘要0 / ai_summary摘要2 / ai_evidence摘要0，均退出0，公开服务没有回退。
+- 验收发现普通问句自动分词把Word挤出前5（旧自动词为手上/Excel/名单/相同/版式），导致检索遗漏预览来源。改为优先保留任意英文工具名/技术词、去口语填充和大小写重复，不局限新增工具名白名单；手动关键词仍优先。Node使用真实TS转译函数对照旧/新/手动覆盖/重复词通过，新自动词Excel/Word/名单/版式/收件人。再只发社区前端（后端哈希未变、不重启），真实自然问句未手填词仍召回两篇并生成有据总结，引用跳转和生成中撤回再次通过；默认关闭的高级检索面板保持简洁。
+- 本轮全社区+原中间件本机85项/24子测试通过，真实模型问题编辑/迟到响应/手动重新提交/无依据回归通过（提交反馈163.7ms、POST64.975ms、应用4.8ms，身份0）。既有探针补认ai_summary并验证有结论及引用，未降低需要真实AI或有效原文的条件。新旧模块与关键字补充保留在同一四角色；GNU patch0、逐字候选一致，恢复模块SHA256=a9be6e28068ea9f6a0b4fe63bf8c9f3785dc221f742da813b365eb92ddd92d9e。第一次档案扩展因嵌套三引号在本地解析退出1，未发SSH/改运行态；改为持久脚本及不同引号界限后成功。
+- 已单独询问附件常驻扫描位置（现有8771服务器先测资源/现有电脑离线待检），未替用户选付费设施或宣称已常驻。当前摘要是单轮有据整理，不等于连续追问、语义逐句证明或任意知识问题都能回答；真实4稿仍待人工审核，不因验收脚本自审发布。
+- 本轮容量定位采用显式可关闭的身份查验采样：分别记录工作线程入队等待、完整dispatch等待、借连接/查询/提交耗时，关联既有request_id，不记录Cookie/邀请码/成员ID。对比直接调连接池/增加worker/先定位，选择定位；默认采样0不输出，诊断窗口临时1，之后恢复0。新增两项测试覆盖采样开/关及成员配额不被重置，连同原有相关回归42项/11子测试通过；尚不能据此宣称吞吐改善。部署须只替换原生main的具体接线段，保留现行其它业务代码。
+- 300个新连接诊断已实跑：1000临时身份/5000帖子/300会话、三个同步原生curl进程，300正文全有效，P95端到端2250.6ms仍未达1500；匹配300条访问日志及两类身份计时。按单请求配对后的P95：线程入队298.52ms、借连接66.85ms、查询11.21ms、提交5.32ms、身份dispatch352.31ms、dispatch返回等待162.36ms、非身份部分435.92ms、完整应用700.1ms。不能把各分位相减或全部归因数据库；本轮整机重传225也不等于8771单独网络结论。临时身份0，采样已关闭、公开200。
+- 下一修正候选为限流壳由BaseHTTPMiddleware改为纯ASGI直通，保留同一配额器/身份数据库检查/查验上界，减少一层任务和响应包装而非放宽配额；不改共享连接池、不增加worker。对照框架官方纯ASGI接口及现有安装版本，先增加POST正文、SSE内容、WebSocket/lifespan直通反例，再以实际300请求评估是否保留，不能只凭接口测试称性能改善。参考：https://github.com/Kludex/starlette/blob/main/docs/middleware.md 。
+- 纯ASGI候选已部署并保留：本机61项/11子测试通过（含正文/SSE/WebSocket/lifespan与原限流窗口），原生41项unittest通过；实际应用账号+真实会话的同输入两次GET在BASELINE/修改/恢复副本均200,429，采样事件分别0/2/0，恢复副本哈希89aa26dc4b5e08de3b9c0dc713582690f33d4c807e6e8c1671f6969bbe56e883。先前Windows短窗口CPU辅助指标曾出现-10%，测试1失败；现保留原始delta，非法样本明确valid=false/忙碌率null，不夹成0或改容量门槛，增加确定性反例后61通过。
+- 纯ASGI开采样一轮300/300，P95端到端1542.9ms仍失败、应用634.5ms；与旧采样700.1ms只是一对顺序观测，网络到达差异存在，不归因全部改进给ASGI。随后预先固定正常模式两轮（采样0、无服务重启/配额清空，间隔65s），各1000临时成员/5000帖/300有效会话，三个同步原生curl进程各100新连接。两轮均300有效/错误0，P95=1412.0/1427.0ms，匹配应用日志各300条，应用P95=575.3/519.0ms，派发偏差0.232/0.218ms；本轮默认模式固定两轮通过1500门槛，不覆盖历史失败或承诺任意公网SLA。临时身份均0，未改限流/连接池/配额/worker/证书。
+- ASGI部署后真实Edge+模型再验：点击待反馈150.3ms、POST44.894ms、匹配应用5.7ms；迟到原回答不串用、无自动模型重发、显式新问题可用、改词清空旧结果、无依据不编造，退出0/身份0。同一四角色补入新旧原生接线/限流器及诊断测试，GNU patch0且所有候选逐字节重建一致。发布器的精确write函数又以真实998:998/mode0660验证应用账号可读新/恢复字节和原哈希；最初把夹具放在root700目录下导致权限测试退出1，移到可达临时父目录后退出0，未放宽证据目录权限。
+- 诊断暂存出现过三类错误并已修正：本地默认GBK读UTF8失败（发布前退出1）；Python3.10 mock点路径需把临时模块绑定到父包（暂存2错误，未切换）；原子换文件仅保留mode漏uid/gid，导致preview启动PermissionError，回退字节也未恢复属组。发现后先按相邻原生模块恢复998:998及原字节，确认200，再修发布器同时保留uid/gid/mode并重新部署通过。不得把这段不可用遗漏为“发布全程正常”；39项原生unittest及健康检查已重跑通过。
+- 邀请重试已在新机修复：真实浏览器把服务器已提交的201响应丢弃后再次提交，旧版创建2个不同成员；新版固定request_id与内存中的随机凭据，SQL按所有者/请求编号事务锁及摘要查重，只创建1个。sessionStorage仅保留请求编号和显示名，不保存原始邀请码；刷新后使用同一编号、不同内存凭据返回原账号编号和recover，不取回、复活或自动补发旧码。改收件人同编号409，已删除账号不能由重试重建。
+- 新增第16项community_invite_idempotency.sql，应用仅有安全定义函数执行权，无invite_requests表直接读写权限。迁移生成器默认旧预览保护不变；显式--target tencent固定5433/shilie_full_20261125及shilie_app，不接受任意数据库覆盖。原生暂存先因缺第14/15项资源而退出、恢复原文件且未执行DDL/重启；补齐资源后28项原生单测通过，再只应用增量16并重启8771。工作台index及8770未变，未拿本地main覆盖原生21 kinds。
+- 390px真实Edge验证丢响应重试、刷新恢复、邀请码已消费及补发后不可复活，通过并清理自有临时成员为0。8个同时真实HTTPS请求同一意图：created1/replayed7，同一账号；改目标409、缺字段/坏凭据在原生错误处理下400且不回显凭据、丢凭据恢复200。裸FastAPI单测的422不等于现行宿主HTTP状态；保留最初把宿主预期写成422的失败并修正探针。实际应用角色连接真实数据库，以同一输入各提交两次，BASELINE/修改/可执行恢复副本分别得到2/1/2个成员（均201,201）；副本不替换公共运行服务。补充同一四角色包，GNU patch退出0且重建候选逐字节一致，原始副本哈希已核对。
+- 连接池只读机制诊断：在新机以实际应用账号、强制transaction_read_only=on，固定8连接/40线程/300次SELECT1交替运行原20ms轮询与外部信号量准入。三组原版总耗时125.65/105.18/65.18ms、准入74.76/60.66/52.73ms，但准入CPU93.31/86.92/74.05ms高于原版81.02/81.23/63.82ms。非随机化、非HTTP端到端，只能说明几十毫秒的机制收益，不能证明解决公网1.5s波动；未修改共享RecordStore、连接数或资源配额。
+- 发放成员邀请码复现真实绑定错误：延迟转发真实POST，提交Alice后修改表单为Bob；数据库实际为Alice/member，页面却标“发送给Bob”。最初探针因选择器同时匹配创建框和查询框而退出1，未创建成员；改用精确label后复现。InviteMembers.vue将成功结果保存为Credential+label，请求前捕获target，展示issued.label；补发从匹配账号快照填写label，提交期间禁用成员名输入，不再依赖可变草稿。
+- 仅构建并发布社区依赖闭包，工作台index和运行后端未变。390px Edge真实API验证：即使人为改动草稿，提交Alice后界面仍标Alice，成员role保持member；补发保留同一成员ID和正确标签，旧邀请码401，新邀请码201且仍普通成员。临时成员全部0，不打印原始邀请码。原入口从同一四角色的可执行回退包恢复后仅在测试浏览器加载，复现Alice/Bob旧问题；公共站点未回滚。扩展同一包的组件和前端闭包，GNU patch0且候选逐字节一致。原组件副本SHA256=f8e3e5237fc48d899df5733ff40ba11cffb9933807d0120f68d621726961e20e。
+- 暂停/恢复后确认本地无仍运行的query_identity_probe进程，再执行同一探针：真实模型旧响应被丢弃、无自动重发、显式重新提交成功、改检索词清除原结果、无匹配不编造依据，退出0；临时身份0。此前被中断的一次不冒充已完成，也未在存活进程上重复启动。
+- 本轮档案核对曾把retry-html-baselines.json的旧community.html误当index.html基线，断言退出1；读出内容后确认对象不同，改为逐字核对社区闭包与两套运行源、确认工作台入口仍独立引用workspace脚本，退出0。该JSON不能证明index字节不变，也不据此推断发生了外部改动。当前工作台入口两处SHA256均09be1633efc6f8a0d32a9d7964aae09e73f91f7b2b3c8bf768ec83c9a93c1388，未写它。SQL只读清理查询另因PowerShell引号错误在本地退出1，改stdin后退出0；无自有邀请/并发/事务临时成员残留。
+- 下一执行项：用自有真实TXT投稿及独立审核员检查审核台是否能看到随帖附件名、大小和扫描状态；如确实缺失，只补既有私有审核列表/界面信息，不开放待检下载、不扩大所有者权限，先基线后最小修复和桌面/手机验收。外部固定两轮已经完成且不全通过，不再反复跑到过；冷连接1500ms稳定性保留未达标。常驻扫描位置仍待用户选择；不同真实任务AI质量、较大附件压力及当前备份实际恢复仍未验收，源码恢复不替代数据恢复。沿用新机8771和同一四角色，真实4稿人工审核仍待用户，目标active。动态壁纸等待素材，不擅选。
+- 本轮收尾脚本首次在本地因嵌套三双引号SyntaxError退出1，未发SSH或改运行态；改用内层三单引号并先做AST预检后，最终核对退出0。后续远程Python字符串须在执行前编译检查，避免重复这一类纯工具错误。
+- 公网首次连接复测：在本机Windows经受信任IP证书、原生curl发起300个新连接，三个同步负载进程各100请求，不是降成100并发。三轮P95=1464.5/1708.8/1495.6ms，均300条有效正文、curl退出0、匹配300条应用日志；放行偏差0.187/0.140/0.261ms，客户端平均约2.22/2.42/2.43核，应用P95约561/558/556ms。单进程对照3039.6ms且有效正文仍300，说明负载端组织方式影响结果；不能据此把全部延迟归因客户端。所有轮次和失败保留，不用两轮通过覆盖1708.8ms失败；首次1.5s仍未稳定达标，无服务器资源/门槛改动。原生TCP阶段/逐请求TLS增量/握手后等待均已采集，服务器网络计数是整机口径，不作8771单独归因。
+- 另复现AI搜索输出串用：在真实模型请求尚未返回时修改问题，原版仍在新问题下显示1条旧问题的ai_evidence。App.vue的ask改为捕获submittedQuestion/submittedTerms，current同时核对问题、检索词、路由序号与成员态；编辑后清除旧结果/预览，迟到结果与错误不更新新问题，401仍按身份失效处理，不禁用输入框掩盖问题、不自动重发模型调用。增加可重复浏览器探针scripts/community_query_identity_probe.py。
+- 已构建并仅部署社区前端依赖闭包；workspace index未变。390px真实Edge验证旧请求返回后无旧结果、原问题输入仍保留、明确重新提交正常、修改关键词清掉已有答案、不匹配关键词返回无依据；三次显式提交仅三次最终AI API请求，没有自动收费重试。通过仅测试浏览器加载原入口副本复现1条旧引用，公共站点一直保持修复版；副本入口字节与可执行回退输出一致。临时身份均0。
+- 四角色仍沿用同一roles目录，补入App.vue及旧/新完整前端闭包；兼容原HTML中/static/vue/绝对路径与新相对路径。初次档案扩展曾因嵌套引号语法错误退出1、随后因旧绝对URL解析断言退出1，均未改变运行服务；修正路径映射后GNU patch在回退副本退出0且所有候选文件逐字节一致。原Vue源码副本SHA256仍为ffba0afe2d14306e69892d27dfd42165e605768d4165cd406a4d6526aa9367a3，未销毁基线。
+- 新机容量续验：明确使用1000个临时成员、5000条临时公开帖和300个独立有效会话，证书校验开启，每会话独立客户端；这些是负载夹具，不是真实注册人数。原生TLS两轮均300/300有效，首轮P95=2619.9ms、复用连接轮1058.9ms；逐request_id匹配各300条应用日志，P95分别388.8/536.1ms。没有把首轮端到端延迟全归因数据库。
+- 仅让现有Nginx接管新机8771 TLS，应用改为127.0.0.1:18771单worker，保留2核应用配额和600限流；已有Nginx配置逐字节不变、workspace index和8770状态不变。相同负载首轮2022.5ms仍未达到1500ms门槛，不把代理部署当作容量通过。
+- 真实反例证明原600/IP/min把两名不同成员绑在一起：成员A用尽额度后成员B也429。补齐已验证的public_read_member和RateLimitMiddleware读请求分桶，main.py只机械插入解析器装配，不覆盖其它21 kinds逻辑；在运行进程确认COMMUNITY_READ_LOOKUPS_PER_IP_MINUTE=12000（为同出口千人约12次读取/分钟设保护上界，不是给单用户12000次）。匿名IP与有效成员各自600/min，角色/会话必须数据库验证，伪Cookie不产生新成员额度。原生19项中间件/状态边界/身份测试通过；真实API复验A第601次429（预读1次+循环600），B随即200。没有关闭限流。
+- 成员分桶后两轮各300/300，首轮2324.9ms仍失败，复用1254.0ms。继续60秒混合负载：297个成员每5秒错峰读取列表/搜索，3个成员每20秒各问一个不同问题，共3564次普通读取、9次AI请求；读取P95=7.6ms、max127.7ms，HTTP错误0。AI6次ai_evidence、3次model_busy退回关键词；不是300个模型同时生成，也不是公网SLA。首轮300连接预热2260.1ms，脚本保留整个验收退出1，未因持续阶段快而忽略首次访问不达标。
+- 全部容量夹具均finally清理，真实帖子count/body/version指纹前后一致；现存仍4篇pending。代理和读分桶后390px Edge自然问句/长帖尾部/先原文/真实AI/版本409/撤回404全链再通过，测试身份0；服务active、MemoryCurrent约98MiB仅为结束时快照，不是内存泄漏结论。沿用同一四角色包补入配置和模块，补丁在副本用GNU patch退出0并逐文件匹配候选，回退副本含原CRLF的哈希与基线一致；未在线回滚。下一项仍是首次连接延迟来源与更长时间稳定性，整体目标active。
 - 续验发现新机迁入的是旧社区实现：CommunityAnswers 仍截取前1800字，ask路由没有preview_only/版本变更reason_code，独立前端也落后。以同一组20项引用选择/连接作用域/分页测试在新机原生Python运行，原版2失败3错误；候选20通过，回退副本逐字节恢复后复现2失败3错误。保留同一组四角色证据于新机 /var/tmp/shilie-community-upgrade-r_847vl5/roles，不在运行库上做破坏性回退。
 - 仅更新新机 source 与 site-packages 两处的 api/routes/community.py、platform/community_answers.py，以及 community.html 的完整JS/CSS依赖闭包；未替换21 kinds的main.py、workspace index或其它模块，未启动8770。上线后公开列表200、私有接口401。390px真实Edge跑自然问题+长帖尾部准确引用+原文预览+真实模型严格ai_evidence+改稿重新审核+旧引用409+保留问题再检索+撤回404，全部通过；临时身份最终0。真实待审稿仍保留，未代替人工发布。新机成员限流、代理与持续混合负载尚未通过，本轮不沿用旧机容量结论。
 - 本轮接续仍存活的 Office 会话，未重复启动该会话。确认卡在 Word「选择表格」，原命令最终退出1；后续带 Missing 可选参数的尝试也退出1。改成明确工作表 SQL 和完整实参后，Excel/Word 16.0 真正完成邮件合并。用两条虚构名单改变姓名、场次、地点共六个值，生成一个两页 Word 文档和 PDF；六个值各出现一次，逐页查看渲染，长地点正常换行，无截断重叠。不使用真实客户资料、不发送邮件，不声称验证了菜单逐项点击、大批量、WPS 或移动版。

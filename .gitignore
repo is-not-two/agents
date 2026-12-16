@@ -105,3 +105,6 @@ scripts/community_capacity_baseline.sql
 scripts/community_search_parity.sql
 scripts/community_scan_batch.py
 scripts/community_mixed_sessions.py
+
+# 社区开发验收证据（17MB 截图与大 JSON，可重新生成；2026-12-16 整理提交时忽略）
+output/community-development/
