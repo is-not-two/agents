@@ -38,6 +38,8 @@ web:
   # AI 共创：每轮调用一次模型更新草稿；确认前不落库，心愿保存走私密接口。
   cocreate:
     max_tokens: 1200
+    # 平行人生一次生成三条路线，输出量约为普通模板两倍。
+    parallel_max_tokens: 2600
     timeout_seconds: 40
     max_messages: 30
     max_tasks: 30

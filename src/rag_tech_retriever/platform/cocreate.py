@@ -37,11 +37,16 @@ LOCK_LABELS = {
     "description": "为什么重要",
     "tasks": "行动步骤",
     "wishes": "心愿清单",
+    "topic": "目标主题",
+    "routes": "路线方案",
 }
 
-TEMPLATES = ("plan", "wishes")
+TEMPLATES = ("plan", "wishes", "parallel")
 PLAN_FIELDS = ("title", "kind", "description", "tasks")
 WISH_FIELDS = ("wishes",)
+PARALLEL_FIELDS = ("topic", "routes")
+ROUTE_KEYS = ("steady", "aggressive", "balanced")
+ROUTE_TEXT_FIELDS = ("name", "tagline", "risk", "reversibility", "timeline", "fit", "avoid")
 PRIORITIES = ("p0", "p1", "p2", "p3")
 WISH_CATEGORIES = ("旅行", "物件", "体验", "成长", "生活", "心愿")
 
@@ -53,6 +58,9 @@ REPLY_LIMIT = 4000
 SUGGESTION_LIMIT = 4
 SUGGESTION_CHARS = 24
 MAX_LOCKED = 16
+ROUTE_TITLE_LIMIT = 120
+ROUTE_TEXT_LIMIT = 300
+MAX_ROUTE_TASKS = 8
 TEMPERATURE = 0.4
 
 _DATE_PATTERN = re.compile(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$")
@@ -72,6 +80,7 @@ class Limits:
     """单次共创调用的边界；由路由从 web.yaml 读取后传入。"""
 
     max_tokens: int = 1200
+    parallel_max_tokens: int = 2600
     timeout: int = 40
     max_messages: int = 30
     max_tasks: int = 30
@@ -183,11 +192,69 @@ def _normalize_wishes(raw: object, fallback: dict, limits: Limits) -> dict:
     return result
 
 
+def _normalize_route(raw: object) -> dict | None:
+    """单条人生路线；名称为空或类型不对的条目直接丢弃。"""
+    if not isinstance(raw, dict):
+        return None
+    name = _text(raw.get("name"), ROUTE_TITLE_LIMIT)
+    if not name:
+        return None
+    key = _text(raw.get("key"), 16)
+    tasks: list[dict] = []
+    if isinstance(raw.get("tasks"), list):
+        for item in raw["tasks"][:MAX_ROUTE_TASKS]:
+            task = _normalize_task(item)
+            if task is not None:
+                tasks.append(task)
+    route: dict[str, object] = {
+        "key": key if key in ROUTE_KEYS else "",
+        "name": name,
+        "tagline": _text(raw.get("tagline"), ROUTE_TITLE_LIMIT),
+        "tasks": tasks,
+    }
+    for field in ROUTE_TEXT_FIELDS:
+        if field in {"name", "tagline"}:
+            continue
+        route[field] = _text(raw.get(field), ROUTE_TEXT_LIMIT)
+    return route
+
+
+def _normalize_parallel(raw: object, fallback: dict, limits: Limits) -> dict:
+    """平行人生草稿：主题文本 + 最多三条路线；模型漏字段时沿用上一版。"""
+    result = {
+        "topic": fallback.get("topic", ""),
+        "routes": [dict(item) for item in fallback.get("routes", [])],
+    }
+    if not isinstance(raw, dict):
+        return result
+    if "topic" in raw:
+        result["topic"] = _text(raw.get("topic"), TITLE_LIMIT)
+    if isinstance(raw.get("routes"), list):
+        routes: list[dict] = []
+        seen: set[str] = set()
+        for item in raw["routes"]:
+            route = _normalize_route(item)
+            if route is None:
+                continue
+            key = str(route["key"])
+            if key and key in seen:
+                continue
+            if key:
+                seen.add(key)
+            routes.append(route)
+            if len(routes) >= 3:
+                break
+        result["routes"] = routes
+    return result
+
+
 def _empty_draft(template: str, limits: Limits) -> dict:
     if template == "plan":
         return {"title": "", "kind": "main", "description": "", "tasks": []}
     if template == "wishes":
         return {"wishes": []}
+    if template == "parallel":
+        return {"topic": "", "routes": []}
     raise CocreateInputError("未知的共创模板")
 
 
@@ -197,6 +264,8 @@ def allowed_fields(template: str) -> tuple[str, ...]:
         return PLAN_FIELDS
     if template == "wishes":
         return WISH_FIELDS
+    if template == "parallel":
+        return PARALLEL_FIELDS
     raise CocreateInputError("未知的共创模板")
 
 
@@ -220,6 +289,8 @@ def normalize_draft(
         return _normalize_plan(raw, base, limits)
     if template == "wishes":
         return _normalize_wishes(raw, base, limits)
+    if template == "parallel":
+        return _normalize_parallel(raw, base, limits)
     raise CocreateInputError("未知的共创模板")  # pragma: no cover - allowed_fields 已拦截
 
 
@@ -404,7 +475,7 @@ def cocreate_turn(
         body = {
             "model": config["model"],
             "messages": request_messages,
-            "max_tokens": limits.max_tokens,
+            "max_tokens": limits.parallel_max_tokens if template == "parallel" else limits.max_tokens,
             "temperature": TEMPERATURE,
             "stream": False,
         }
@@ -484,4 +555,114 @@ def plan_payload(draft: object, *, limits: Limits = Limits()) -> dict:
         "kind": clean["kind"],
         "description": clean["description"],
         "acts": [{"id": uuid4().hex, "title": "行动步骤", "description": "", "nodes": nodes}],
+    }
+
+
+def plan_payload_from_parallel(
+    draft: object,
+    selection: object,
+    *,
+    limits: Limits = Limits(),
+) -> dict:
+    """把用户选中的一条或多条路线合成既有规划文档。
+
+    selection 支持三种形式：
+    - {"mode": "single", "key": "steady"}
+    - {"mode": "mix", "keys": ["steady", "aggressive"]}
+    - {"mode": "custom", "tasks": [{"title": "…", "due_date": "", "priority": "p2"}]}
+
+    每条路线占一个阶段；custom 任务进入「我的混搭」阶段。
+    """
+    clean = normalize_draft("parallel", draft, None, limits=limits)
+    if not clean["topic"]:
+        raise CocreateInputError("请填写目标主题")
+    routes = {str(route.get("key")): route for route in clean["routes"] if route.get("key")}
+    if not selection or not isinstance(selection, dict):
+        raise CocreateInputError("请先选择一条路线或进行混搭")
+    mode = _text(selection.get("mode"), 16)
+    chosen: list[tuple[str, str, list[dict]]] = []
+    if mode == "single":
+        key = _text(selection.get("key"), 16)
+        route = routes.get(key)
+        if route is None:
+            raise CocreateInputError("所选路线不存在，请重新选择")
+        chosen.append((str(route["name"]), str(route.get("tagline") or ""), list(route["tasks"])))
+    elif mode == "mix":
+        keys = selection.get("keys")
+        if not isinstance(keys, list) or not keys:
+            raise CocreateInputError("请至少选择一条路线进行混搭")
+        seen: set[str] = set()
+        for raw_key in keys:
+            key = _text(raw_key, 16)
+            if not key or key in seen:
+                continue
+            route = routes.get(key)
+            if route is None:
+                raise CocreateInputError("所选路线不存在，请重新选择")
+            seen.add(key)
+            chosen.append((str(route["name"]), str(route.get("tagline") or ""), list(route["tasks"])))
+    elif mode == "custom":
+        tasks: list[dict] = []
+        raw_tasks = selection.get("tasks")
+        if not isinstance(raw_tasks, list):
+            raise CocreateInputError("混搭任务格式错误")
+        for item in raw_tasks:
+            task = _normalize_task(item)
+            if task is not None:
+                tasks.append(task)
+            if len(tasks) >= limits.max_tasks:
+                break
+        chosen.append(("我的混搭", "从多条路线中挑选组合的行动步骤", tasks))
+    else:
+        raise CocreateInputError("未知的路线选择方式")
+    if not chosen or not any(tasks for _, _, tasks in chosen):
+        raise CocreateInputError("至少需要一项行动步骤")
+    acts = []
+    total = 0
+    for title, description, tasks in chosen:
+        nodes = []
+        for task in tasks:
+            total += 1
+            if total > limits.max_tasks:
+                break
+            nodes.append({
+                "id": uuid4().hex,
+                "title": task["title"],
+                "description": description,
+                "due_date": task["due_date"],
+                "done": False,
+                "priority": task["priority"],
+                "parent_id": "",
+                "requires": [],
+                "kind": "main",
+            })
+        if nodes:
+            acts.append({
+                "id": uuid4().hex,
+                "title": title,
+                "description": description,
+                "nodes": nodes,
+            })
+    if not acts:
+        raise CocreateInputError("至少需要一项行动步骤")
+    notes = []
+    for key in ROUTE_KEYS:
+        route = routes.get(key)
+        if not route:
+            continue
+        bits = [f"【{route['name']}】"]
+        for field, label in (("timeline", "周期"), ("risk", "风险"), ("reversibility", "可逆性"),
+                             ("fit", "适合"), ("avoid", "不宜")):
+            value = _text(route.get(field), ROUTE_TEXT_LIMIT)
+            if value:
+                bits.append(f"{label}：{value}")
+        notes.append(" ".join(bits))
+    description = clean["topic"]
+    if notes:
+        description += "\n\n路线参考：\n" + "\n".join(notes)
+    return {
+        "title": clean["topic"],
+        "kind": "main",
+        "description": description[:DESCRIPTION_LIMIT],
+        "acts": acts,
     }

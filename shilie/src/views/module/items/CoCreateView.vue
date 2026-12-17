@@ -2,28 +2,35 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import {
-  ArrowUp, CalendarDays, Check, Heart, ListTodo, Lock, LockOpen, Map, Plus, RotateCcw, Trash2, Undo2,
+  ArrowUp, CalendarDays, Check, GitBranch, Heart, ListTodo, Lock, LockOpen, Map, Plus, RotateCcw, Trash2, Undo2,
 } from "lucide-vue-next";
 import { isDemo, messageOf, request, send } from "@/api";
 
 /* ───────────── 类型与常量 ───────────── */
 
-type TemplateKey = "plan" | "wishes";
+type TemplateKey = "plan" | "wishes" | "parallel";
 type Priority = "p0" | "p1" | "p2" | "p3";
 const PRIORITIES: Priority[] = ["p0", "p1", "p2", "p3"];
 const WISH_CATEGORIES = ["旅行", "物件", "体验", "成长", "生活", "心愿"] as const;
 type WishCategory = (typeof WISH_CATEGORIES)[number];
 const MAX_TASKS = 30;
 const MAX_WISHES = 30;
+const MAX_ROUTE_TASKS = 8;
 
 interface PlanTask { title: string; due_date: string; priority: Priority }
 interface PlanDraft { title: string; kind: "main" | "side"; description: string; tasks: PlanTask[] }
 interface WishItem { title: string; category: WishCategory; price: string; note: string }
 interface WishesDraft { wishes: WishItem[] }
+interface RouteTask { title: string; due_date: string; priority: Priority }
+interface LifeRoute {
+  key: string; name: string; tagline: string; timeline: string; risk: string;
+  reversibility: string; fit: string; avoid: string; tasks: RouteTask[];
+}
+interface ParallelDraft { topic: string; routes: LifeRoute[] }
 
 interface ChatMessage { id: number; role: "user" | "assistant"; text: string; suggestions?: string[]; note?: boolean }
 interface HistoryItem { role: "user" | "assistant"; content: string }
-interface UndoEntry { draft: PlanDraft | WishesDraft; locked: string[] }
+interface UndoEntry { draft: PlanDraft | WishesDraft | ParallelDraft; locked: string[] }
 
 interface PlanState {
   key: "plan"; draft: PlanDraft; history: HistoryItem[]; messages: ChatMessage[]; locked: string[];
@@ -35,7 +42,13 @@ interface WishState {
   undo: UndoEntry[]; busy: boolean; saving: boolean; saved: boolean; savedTitle: string;
   fresh: Record<string, number>; error: string;
 }
-type AnyState = PlanState | WishState;
+interface ParallelState {
+  key: "parallel"; draft: ParallelDraft; history: HistoryItem[]; messages: ChatMessage[]; locked: string[];
+  undo: UndoEntry[]; busy: boolean; saving: boolean; saved: boolean; savedTitle: string;
+  fresh: Record<string, number>; error: string;
+}
+type AnyState = PlanState | WishState | ParallelState;
+type RouteMode = "single" | "custom";
 
 interface TurnResponse {
   template: TemplateKey; reply: string; suggestions: string[]; draft: unknown;
@@ -59,11 +72,15 @@ const PLAN_GREETING = "先不急着定计划。你想改变、开始或放下的
 const PLAN_START_CHIPS = ["想转行，换个方向发展", "想把身体练回来", "想把手上项目理顺"];
 const WISH_GREETING = "想记下点什么？不用想得很完整，先说一件你想要的体验或东西。";
 const WISH_START_CHIPS = ["想去看一次极光", "想换一台轻便笔记本", "想学会自由潜"];
+const PARALLEL_GREETING = "同一件事，往往不止一条路。先告诉我你想改变或达成的目标，我把它拆成稳健、激进、折中三条路线给你比较。";
+const PARALLEL_START_CHIPS = ["今年想转型做 AI 应用开发", "想把身体练回来", "想启动一个自己的小项目"];
 
 const newPlanTask = (): PlanTask => ({ title: "", due_date: "", priority: "p2" });
 const newPlanDraft = (): PlanDraft => ({ title: "", kind: "main", description: "", tasks: [] });
 const newWishItem = (): WishItem => ({ title: "", category: "心愿", price: "", note: "" });
 const newWishesDraft = (): WishesDraft => ({ wishes: [] });
+const newParallelDraft = (): ParallelDraft => ({ topic: "", routes: [] });
+const newRouteTask = (): RouteTask => ({ title: "", due_date: "", priority: "p2" });
 
 function baseState(key: TemplateKey) {
   return {
@@ -84,13 +101,20 @@ function createWishState(): WishState {
     messages: [{ id: nextId(), role: "assistant", text: WISH_GREETING, suggestions: [...WISH_START_CHIPS] }],
   };
 }
+function createParallelState(): ParallelState {
+  return {
+    ...baseState("parallel"), key: "parallel", draft: newParallelDraft(),
+    messages: [{ id: nextId(), role: "assistant", text: PARALLEL_GREETING, suggestions: [...PARALLEL_START_CHIPS] }],
+  };
+}
 
 /* ───────────── 状态 ───────────── */
 
 const active = ref<TemplateKey>("plan");
 const plan = reactive<PlanState>(createPlanState());
 const wish = reactive<WishState>(createWishState());
-const inputs = reactive<Record<TemplateKey, string>>({ plan: "", wishes: "" });
+const parallel = reactive<ParallelState>(createParallelState());
+const inputs = reactive<Record<TemplateKey, string>>({ plan: "", wishes: "", parallel: "" });
 const chatEl = ref<HTMLElement | null>(null);
 const composerEl = ref<HTMLTextAreaElement | null>(null);
 const descEl = ref<HTMLTextAreaElement | null>(null);
@@ -103,8 +127,8 @@ const vault = reactive({
   unlocking: false, error: "", checkError: "",
 });
 
-const cur = computed<AnyState>(() => (active.value === "plan" ? plan : wish));
-const anyBusy = computed(() => plan.busy || plan.saving || wish.busy || wish.saving);
+const cur = computed<AnyState>(() => (active.value === "plan" ? plan : active.value === "wishes" ? wish : parallel));
+const anyBusy = computed(() => plan.busy || plan.saving || wish.busy || wish.saving || parallel.busy || parallel.saving);
 const inputText = computed({
   get: () => inputs[active.value],
   set: (value: string) => { inputs[active.value] = value; },
@@ -119,7 +143,9 @@ const composerPlaceholder = computed(() => {
   const state = cur.value;
   if (state.saved) return "已保存。点「再写一份」继续整理下一份。";
   if (state.busy) return "AI 正在回复…";
-  return state.key === "plan" ? "说说你想改变、开始或放下的方向…" : "说说你想要的东西、体验或计划…";
+  if (state.key === "plan") return "说说你想改变、开始或放下的方向…";
+  if (state.key === "wishes") return "说说你想要的东西、体验或计划…";
+  return "说说你的目标，或选择/调整一条路线…";
 });
 
 /* ───────────── 就绪与提示文案 ───────────── */
@@ -179,6 +205,135 @@ const wishConfirmDetail = computed(() => {
 });
 const wishConfirmLabel = computed(() => (wish.saved ? "已保存" : wish.saving ? "保存中…" : "确认保存心愿清单"));
 
+/* ───────────── 平行人生：路线选择与混搭 ───────────── */
+
+const ROUTE_ORDER = ["steady", "aggressive", "balanced"];
+const ROUTE_LABEL: Record<string, string> = { steady: "稳健", aggressive: "激进", balanced: "折中" };
+const routeMode = ref<RouteMode>("single");
+const chosenKey = ref("steady");
+const mixTasks = ref<RouteTask[]>([]);
+
+const sortedRoutes = computed<LifeRoute[]>(() => {
+  const routes = [...parallel.draft.routes];
+  return routes.sort((a, b) => ROUTE_ORDER.indexOf(a.key) - ROUTE_ORDER.indexOf(b.key));
+});
+const selectedRoute = computed(() => sortedRoutes.value.find(route => route.key === chosenKey.value) ?? sortedRoutes.value[0]);
+const parallelMissing = computed<string[]>(() => {
+  const draft = parallel.draft;
+  const missing: string[] = [];
+  if (!draft.topic.trim()) missing.push("目标主题");
+  if (!draft.routes.length) missing.push("路线方案");
+  else if (draft.routes.some(route => !route.tasks.length || route.tasks.some(task => !task.title.trim()))) {
+    missing.push("每条路线的行动步骤");
+  }
+  if (routeMode.value === "custom" && (!mixTasks.value.length || mixTasks.value.some(task => !task.title.trim()))) {
+    missing.push("混搭任务");
+  }
+  return missing;
+});
+const parallelReady = computed(() => parallelMissing.value.length === 0);
+
+const parallelConfirmTitle = computed(() => {
+  if (parallel.saved) return "已保存为人生规划";
+  if (parallel.saving) return "正在保存…";
+  if (parallel.busy) return "正在推演路线…";
+  return parallelReady.value ? "草稿可以保存了" : "草稿正在成形";
+});
+const parallelConfirmDetail = computed(() => {
+  if (parallel.saved) return "已写入你的规划列表；点「再写一份」可继续推演。";
+  if (parallel.saving) return "正在写入规划列表，请稍候。";
+  if (parallel.busy) return "AI 正在生成三条路线。";
+  if (!parallelReady.value) return "还差：" + parallelMissing.value.join("、") + "。可继续聊或手动补充。";
+  if (routeMode.value === "custom") return `确认后把 ${mixTasks.value.length} 项混搭任务写入「人生规划」。`;
+  return `确认后把「${selectedRoute.value?.name ?? "所选路线"}」写入「人生规划」，每条路线占一个阶段。`;
+});
+const parallelConfirmLabel = computed(() => (parallel.saved ? "已保存" : parallel.saving ? "保存中…" : "确认保存为规划"));
+
+function chooseRoute(key: string) {
+  if (parallel.saved || parallel.busy || parallel.saving) return;
+  routeMode.value = "single";
+  chosenKey.value = key;
+  live(`已选择${ROUTE_LABEL[key] ?? key}路线`);
+}
+function startMix() {
+  if (parallel.saved || parallel.busy || parallel.saving) return;
+  routeMode.value = "custom";
+  const picked = selectedRoute.value?.tasks ?? [];
+  mixTasks.value = picked.length
+    ? picked.map(task => ({ ...task }))
+    : [newRouteTask()];
+  live("已进入混搭，可以从各路线挑选任务");
+}
+function addMixTask() {
+  if (parallel.saved || mixTasks.value.length >= MAX_TASKS) return;
+  mixTasks.value.push(newRouteTask());
+  const index = mixTasks.value.length - 1;
+  void nextTick(() => document.getElementById("cocreate-mix-task-" + index)?.focus());
+}
+function removeMixTask(index: number) {
+  if (parallel.saved) return;
+  mixTasks.value.splice(index, 1);
+}
+function editMixTask(index: number, field: "title" | "due_date" | "priority", event: Event) {
+  if (parallel.saved) return;
+  const task = mixTasks.value[index];
+  if (!task) return;
+  const value = (event.target as HTMLInputElement | HTMLSelectElement).value;
+  if (task[field] === value) return;
+  if (field === "priority") {
+    task.priority = value === "p0" || value === "p1" || value === "p2" || value === "p3" ? value : "p2";
+  } else {
+    task[field] = value;
+  }
+}
+function addRouteTaskToMix(route: LifeRoute) {
+  if (parallel.saved) return;
+  routeMode.value = "custom";
+  for (const task of route.tasks) {
+    if (!task.title.trim() || inMix(task) || mixTasks.value.length >= MAX_TASKS) continue;
+    mixTasks.value.push({ ...task });
+  }
+}
+function addRouteTask(routeKey: string) {
+  if (parallel.saved || parallel.busy) return;
+  const route = parallel.draft.routes.find(item => item.key === routeKey);
+  if (!route || route.tasks.length >= MAX_ROUTE_TASKS) return;
+  pushUndo(parallel);
+  lockParallel("routes");
+  route.tasks.push(newRouteTask());
+}
+function editRouteTask(routeKey: string, index: number, field: "title" | "due_date" | "priority", event: Event) {
+  if (parallel.saved || parallel.busy) return;
+  const route = parallel.draft.routes.find(item => item.key === routeKey);
+  const task = route?.tasks[index];
+  if (!task) return;
+  const value = (event.target as HTMLInputElement | HTMLSelectElement).value;
+  if (task[field] === value) return;
+  lockParallel("routes");
+  if (field === "priority") {
+    task.priority = value === "p0" || value === "p1" || value === "p2" || value === "p3" ? value : "p2";
+  } else {
+    task[field] = value;
+  }
+}
+function removeRouteTask(routeKey: string, index: number) {
+  if (parallel.saved) return;
+  const route = parallel.draft.routes.find(item => item.key === routeKey);
+  if (!route) return;
+  lockParallel("routes");
+  route.tasks.splice(index, 1);
+}
+function toggleMixFromRoute(route: LifeRoute, task: RouteTask) {
+  if (parallel.saved || !task.title.trim()) return;
+  const index = mixTasks.value.findIndex(item => item.title === task.title);
+  if (index >= 0) {
+    mixTasks.value.splice(index, 1);
+  } else if (mixTasks.value.length < MAX_TASKS) {
+    mixTasks.value.push({ ...task });
+  }
+}
+const inMix = (task: RouteTask) => mixTasks.value.some(item => item.title === task.title);
+
 /* ───────────── 通用界面辅助 ───────────── */
 
 function live(text: string) { liveText.value = text; }
@@ -221,7 +376,8 @@ function undo(state: AnyState) {
   const snapshot = state.undo.pop();
   if (!snapshot) return;
   if (state.key === "plan") state.draft = snapshot.draft as PlanDraft;
-  else state.draft = snapshot.draft as WishesDraft;
+  else if (state.key === "wishes") state.draft = snapshot.draft as WishesDraft;
+  else state.draft = snapshot.draft as ParallelDraft;
   state.locked = [...snapshot.locked];
   state.fresh = {};
   state.error = "";
@@ -239,6 +395,19 @@ const sameWish = (a: WishItem | undefined, b: WishItem) =>
 function sameWishes(a: WishesDraft, b: WishesDraft) {
   return a.wishes.length === b.wishes.length && a.wishes.every((item, i) => sameWish(item, b.wishes[i]));
 }
+const sameRouteTask = (a: RouteTask | undefined, b: RouteTask) =>
+  !!a && a.title === b.title && a.due_date === b.due_date && a.priority === b.priority;
+function sameParallel(a: ParallelDraft, b: ParallelDraft) {
+  if (a.topic !== b.topic || a.routes.length !== b.routes.length) return false;
+  return a.routes.every((route, i) => {
+    const other = b.routes[i];
+    return !!other && route.key === other.key && route.name === other.name && route.tagline === other.tagline
+      && route.timeline === other.timeline && route.risk === other.risk && route.reversibility === other.reversibility
+      && route.fit === other.fit && route.avoid === other.avoid
+      && route.tasks.length === other.tasks.length
+      && route.tasks.every((task, j) => sameRouteTask(task, other.tasks[j]));
+  });
+}
 
 /* ───────────── 模板切换与重置 ───────────── */
 
@@ -246,6 +415,11 @@ function switchTemplate(key: TemplateKey) {
   if (anyBusy.value || key === active.value) return;
   active.value = key;
   if (key === "wishes" && !vault.checked && !vault.loading) void checkVault();
+  if (key === "parallel" && !parallel.draft.routes.length && !parallel.history.length) {
+    routeMode.value = "single";
+    chosenKey.value = "steady";
+    mixTasks.value = [];
+  }
   scrollChat();
   void nextTick(() => { resizeComposer(); if (key === "plan") growDesc(); });
 }
@@ -255,7 +429,8 @@ function dirty(state: AnyState): boolean {
     const draft = state.draft;
     return !!(draft.title.trim() || draft.description.trim() || draft.tasks.length || state.history.length);
   }
-  return state.draft.wishes.length > 0 || state.history.length > 0;
+  if (state.key === "wishes") return state.draft.wishes.length > 0 || state.history.length > 0;
+  return !!state.draft.topic.trim() || state.draft.routes.length > 0 || state.history.length > 0;
 }
 function resetPlan(force = false) {
   if (plan.busy || plan.saving) return;
@@ -275,7 +450,23 @@ function resetWish(force = false) {
   scrollChat();
   void nextTick(resizeComposer);
 }
-function resetActive() { if (active.value === "plan") resetPlan(); else resetWish(); }
+function resetParallel(force = false) {
+  if (parallel.busy || parallel.saving) return;
+  if (!force && dirty(parallel) && !window.confirm("当前草稿尚未保存，重新开始会清空它。继续？")) return;
+  Object.assign(parallel, createParallelState());
+  inputs.parallel = "";
+  routeMode.value = "single";
+  chosenKey.value = "steady";
+  mixTasks.value = [];
+  live("已重新开始");
+  scrollChat();
+  void nextTick(resizeComposer);
+}
+function resetActive() {
+  if (active.value === "plan") resetPlan();
+  else if (active.value === "wishes") resetWish();
+  else resetParallel();
+}
 
 /* ───────────── 手动编辑：首次手改推入撤销快照并锁定字段 ───────────── */
 
@@ -359,9 +550,22 @@ function removeWish(index: number) {
   wish.draft.wishes.splice(index, 1);
 }
 
+function lockParallel(field: "topic" | "routes") {
+  if (parallel.saved || parallel.locked.includes(field)) return;
+  pushUndo(parallel);
+  parallel.locked.push(field);
+}
+function editParallelTopic(event: Event) {
+  if (parallel.saved) return;
+  const value = (event.target as HTMLInputElement).value;
+  if (parallel.draft.topic === value) return;
+  lockParallel("topic");
+  parallel.draft.topic = value;
+}
+
 /* ───────────── 对话：一次只发一轮，失败回滚用户消息并归还输入 ───────────── */
 
-function applyTurn(state: AnyState, before: PlanDraft | WishesDraft, result: TurnResponse) {
+function applyTurn(state: AnyState, before: PlanDraft | WishesDraft | ParallelDraft, result: TurnResponse) {
   if (state.key === "plan") {
     const prev = before as PlanDraft;
     const next = result.draft as PlanDraft;
@@ -383,7 +587,7 @@ function applyTurn(state: AnyState, before: PlanDraft | WishesDraft, result: Tur
         if (i >= prev.tasks.length || !sameTask(prev.tasks[i], task)) markFresh(state.fresh, "task:" + i);
       });
     }
-  } else {
+  } else if (state.key === "wishes") {
     const prev = before as WishesDraft;
     const next = result.draft as WishesDraft;
     if (!sameWishes(prev, next)) {
@@ -397,6 +601,25 @@ function applyTurn(state: AnyState, before: PlanDraft | WishesDraft, result: Tur
       state.draft.wishes.forEach((item, i) => {
         if (i >= prev.wishes.length || !sameWish(prev.wishes[i], item)) markFresh(state.fresh, "wish:" + i);
       });
+    }
+  } else {
+    const prev = before as ParallelDraft;
+    const next = result.draft as ParallelDraft;
+    if (!sameParallel(prev, next)) {
+      pushUndo(state);
+      state.draft = {
+        topic: next.topic,
+        routes: next.routes.map(route => ({
+          key: route.key, name: route.name, tagline: route.tagline, timeline: route.timeline,
+          risk: route.risk, reversibility: route.reversibility, fit: route.fit, avoid: route.avoid,
+          tasks: route.tasks.map(task => ({ title: task.title, due_date: task.due_date, priority: task.priority })),
+        })),
+      };
+    }
+    if (result.changed.includes("topic") || result.changed.includes("routes")) {
+      markFresh(state.fresh, "field:routes");
+      const hasSteady = state.draft.routes.some(route => route.key === "steady");
+      if (hasSteady && !chosenKey.value) chosenKey.value = "steady";
     }
   }
   state.messages.push({
@@ -549,6 +772,34 @@ async function confirmWish() {
   }
 }
 
+async function confirmParallel() {
+  if (!parallelReady.value || parallel.saved || parallel.busy || parallel.saving) return;
+  parallel.saving = true;
+  parallel.error = "";
+  const selection = routeMode.value === "custom"
+    ? { mode: "custom", tasks: mixTasks.value.map(task => ({ ...task })) }
+    : { mode: "single", key: chosenKey.value };
+  try {
+    const saved = await send<{ id: string; version: number; title: string }>("cocreate/parallel/plans", {
+      draft: clone(parallel.draft),
+      selection,
+    });
+    parallel.saved = true;
+    parallel.savedTitle = saved.title;
+    parallel.messages.push({
+      id: nextId(), role: "assistant", note: true,
+      text: `已把「${selection.mode === "custom" ? "我的混搭" : selectedRoute.value?.name ?? "所选路线"}」保存为规划「${saved.title}」。`,
+    });
+    toast(`已保存为规划「${saved.title}」`);
+    live("平行人生路线已保存");
+    scrollChat();
+  } catch (error) {
+    parallel.error = messageOf(error);
+  } finally {
+    parallel.saving = false;
+  }
+}
+
 /* ───────────── 生命周期 ───────────── */
 
 onMounted(() => { scrollChat(); void nextTick(() => { resizeComposer(); growDesc(); }); });
@@ -587,6 +838,13 @@ onBeforeRouteLeave(() => {
           >
             <span class="co-tab-icon" aria-hidden="true"><Heart :size="17" /></span>
             <span class="co-tab-text"><strong>心愿清单</strong><small>把想要的先记下来</small></span>
+          </button>
+          <button
+            type="button" role="tab" class="co-tab" :class="{ 'is-active': active === 'parallel' }"
+            :aria-selected="active === 'parallel'" :disabled="anyBusy" @click="switchTemplate('parallel')"
+          >
+            <span class="co-tab-icon" aria-hidden="true"><GitBranch :size="17" /></span>
+            <span class="co-tab-text"><strong>平行人生</strong><small>同一目标，三种走法</small></span>
           </button>
         </div>
         <div class="co-top-side">
@@ -776,6 +1034,205 @@ onBeforeRouteLeave(() => {
                 type="button" class="co-primary" :class="{ 'is-saved': plan.saved }"
                 :disabled="!planReady || plan.busy || plan.saving || plan.saved" @click="confirmPlan"
               >{{ planConfirmLabel }}</button>
+            </div>
+          </footer>
+        </section>
+
+        <!-- 平行人生草稿 -->
+        <section v-else-if="active === 'parallel'" class="co-preview" aria-label="路线推演草稿">
+          <div class="co-pane-head co-preview-head">
+            <div class="co-prev-left">
+              <h2>路线推演</h2>
+              <span class="co-badge" :class="{ working: parallel.busy || parallel.saving, saved: parallel.saved }" role="status">
+                <i aria-hidden="true"></i>{{ parallel.saved ? "已保存" : parallel.saving ? "正在保存…" : parallel.busy ? "AI 正在推演…" : "未保存" }}
+              </span>
+            </div>
+            <button
+              type="button" class="co-undo"
+              :disabled="parallel.saved || parallel.busy || parallel.saving || !parallel.undo.length" @click="undo(parallel)"
+            ><Undo2 :size="13" aria-hidden="true" /> 撤销上一步</button>
+          </div>
+          <div class="co-paper-scroll">
+            <div class="co-paper">
+              <div v-if="parallel.saved" class="co-saved" role="status">
+                <span class="co-saved-icon" aria-hidden="true"><Check :size="14" /></span>
+                <div class="co-saved-copy">
+                  <strong>已保存为人生规划「{{ parallel.savedTitle }}」</strong>
+                  <span><RouterLink to="/module/planning">去「人生规划」查看</RouterLink>；点「再写一份」继续推演下一个目标。</span>
+                </div>
+              </div>
+
+              <div class="co-field" :class="{ 'is-fresh': !!parallel.fresh['field:topic'] }">
+                <div class="co-field-head">
+                  <label class="co-label" for="cocreate-parallel-topic">目标主题</label>
+                  <span v-if="parallel.locked.includes('topic')" class="co-mark lock"><i aria-hidden="true"></i>已手改 · AI 不会覆盖</span>
+                  <span v-else-if="parallel.fresh['field:topic']" class="co-mark fresh"><i aria-hidden="true"></i>刚刚更新</span>
+                </div>
+                <input
+                  id="cocreate-parallel-topic" class="co-title-input" type="text" maxlength="160"
+                  :value="parallel.draft.topic" placeholder="你想改变或达成什么？" :disabled="parallel.saved"
+                  @input="editParallelTopic"
+                />
+              </div>
+
+              <div class="co-route-mode" role="group" aria-label="路线选择方式">
+                <button
+                  type="button" class="co-kind-btn" :class="{ 'is-active': routeMode === 'single' }"
+                  :aria-pressed="routeMode === 'single'" :disabled="parallel.saved || parallel.busy || !sortedRoutes.length"
+                  @click="routeMode = 'single'"
+                >单选一条 <small>整条路线落库</small></button>
+                <button
+                  type="button" class="co-kind-btn" :class="{ 'is-active': routeMode === 'custom' }"
+                  :aria-pressed="routeMode === 'custom'" :disabled="parallel.saved || parallel.busy || !sortedRoutes.length"
+                  @click="startMix"
+                >混搭任务 <small>从各路线挑步骤</small></button>
+              </div>
+
+              <div v-if="parallel.fresh['field:routes']" class="co-mark fresh" style="margin:8px 0 0"><i aria-hidden="true"></i>路线刚刚更新</div>
+
+              <div v-if="sortedRoutes.length" class="co-routes">
+                <article
+                  v-for="(route, index) in sortedRoutes" :key="route.key || index" class="co-route"
+                  :class="{ 'is-chosen': routeMode === 'single' && chosenKey === route.key }"
+                >
+                  <div class="co-route-head">
+                    <button
+                      type="button" class="co-route-pick" :disabled="parallel.saved || parallel.busy"
+                      @click="chooseRoute(route.key)"
+                    >
+                      <span class="co-route-key">{{ ROUTE_LABEL[route.key] ?? route.key }}</span>
+                      <span class="co-route-name">{{ route.name }}</span>
+                      <small>{{ route.tagline }}</small>
+                    </button>
+                    <span v-if="routeMode === 'single' && chosenKey === route.key" class="co-route-check" aria-hidden="true"><Check :size="14" /></span>
+                  </div>
+                  <div class="co-route-facts">
+                    <span v-if="route.timeline"><strong>周期</strong> {{ route.timeline }}</span>
+                    <span v-if="route.risk"><strong>风险</strong> {{ route.risk }}</span>
+                    <span v-if="route.reversibility"><strong>可逆</strong> {{ route.reversibility }}</span>
+                    <span v-if="route.fit"><strong>适合</strong> {{ route.fit }}</span>
+                    <span v-if="route.avoid"><strong>不宜</strong> {{ route.avoid }}</span>
+                  </div>
+                  <div class="co-route-tasks-head">
+                    <span>行动步骤</span>
+                    <button
+                      v-if="routeMode === 'custom'" type="button" class="co-route-task-add"
+                      :disabled="parallel.saved || parallel.busy || route.tasks.length >= MAX_ROUTE_TASKS"
+                      @click="addRouteTaskToMix(route)"
+                    >全部加入混搭</button>
+                    <button
+                      v-else type="button" class="co-route-task-add"
+                      :disabled="parallel.saved || parallel.busy || route.tasks.length >= MAX_ROUTE_TASKS"
+                      @click="addRouteTask(route.key)"
+                    >+ 加一步</button>
+                  </div>
+                  <ol class="co-route-tasks">
+                    <li v-for="(task, ti) in route.tasks" :key="ti" class="co-route-task">
+                      <button
+                        v-if="routeMode === 'custom'" type="button" class="co-mix-toggle"
+                        :class="{ 'is-on': inMix(task) }" :disabled="parallel.saved || !task.title.trim()"
+                        :aria-label="inMix(task) ? '从混搭移除' : '加入混搭'"
+                        @click="toggleMixFromRoute(route, task)"
+                      >{{ inMix(task) ? "✓" : "+" }}</button>
+                      <span v-else class="co-route-task-index" aria-hidden="true">{{ ti + 1 }}</span>
+                      <div class="co-route-task-body">
+                        <input
+                          class="co-route-task-title" type="text" maxlength="160" :value="task.title"
+                          :aria-label="`${route.name}第 ${ti + 1} 步`" :disabled="parallel.saved || parallel.busy"
+                          placeholder="这一步具体做什么？"
+                          @input="editRouteTask(route.key, ti, 'title', $event)"
+                        />
+                        <div class="co-task-meta">
+                          <label class="co-pill">
+                            <CalendarDays :size="11" aria-hidden="true" />
+                            <input
+                              class="co-task-date" type="date" :value="task.due_date"
+                              :aria-label="`${route.name}第 ${ti + 1} 步截止日期`"
+                              :disabled="parallel.saved || parallel.busy"
+                              @input="editRouteTask(route.key, ti, 'due_date', $event)"
+                            />
+                          </label>
+                          <label class="co-pill">
+                            <select
+                              class="co-task-priority" :value="task.priority"
+                              :aria-label="`${route.name}第 ${ti + 1} 步优先级`"
+                              :disabled="parallel.saved || parallel.busy"
+                              @change="editRouteTask(route.key, ti, 'priority', $event)"
+                            ><option v-for="priority in PRIORITIES" :key="priority" :value="priority">{{ priority.toUpperCase() }}</option></select>
+                          </label>
+                        </div>
+                      </div>
+                      <button
+                        type="button" class="co-icon-btn" :aria-label="`删除${route.name}第 ${ti + 1} 步`"
+                        :disabled="parallel.saved || parallel.busy" @click="removeRouteTask(route.key, ti)"
+                      ><Trash2 :size="13" aria-hidden="true" /></button>
+                    </li>
+                  </ol>
+                </article>
+              </div>
+              <div v-else class="co-empty-small">
+                <span class="co-empty-glyph" aria-hidden="true"><GitBranch :size="15" /></span>
+                <p>还没有路线。告诉 AI 你的目标，它会给出稳健 / 激进 / 折中三种走法。</p>
+              </div>
+
+              <section v-if="routeMode === 'custom'" class="co-mix-section" aria-labelledby="cocreate-mix-title">
+                <div class="co-tasks-head">
+                  <div class="co-tasks-title-wrap">
+                    <h3 id="cocreate-mix-title" class="co-tasks-title">我的混搭</h3>
+                    <span class="co-count">{{ mixTasks.length }} 项</span>
+                  </div>
+                  <button type="button" class="co-add" :disabled="parallel.saved || mixTasks.length >= MAX_TASKS" @click="addMixTask">
+                    <Plus :size="13" aria-hidden="true" /> 添加任务
+                  </button>
+                </div>
+                <ol v-if="mixTasks.length" class="co-tasks">
+                  <li v-for="(task, index) in mixTasks" :key="index" class="co-task">
+                    <span class="co-task-index" aria-hidden="true">{{ index + 1 }}</span>
+                    <div class="co-task-main">
+                      <input
+                        :id="'cocreate-mix-task-' + index" class="co-task-title" type="text" maxlength="160"
+                        :value="task.title" placeholder="这一步具体做什么？"
+                        :aria-label="`混搭第 ${index + 1} 项任务名称`" :disabled="parallel.saved"
+                        @input="editMixTask(index, 'title', $event)"
+                      />
+                      <div class="co-task-meta">
+                        <label class="co-pill">
+                          <CalendarDays :size="11" aria-hidden="true" />
+                          <input
+                            class="co-task-date" type="date" :value="task.due_date"
+                            :aria-label="`混搭第 ${index + 1} 项截止日期`" :disabled="parallel.saved"
+                            @input="editMixTask(index, 'due_date', $event)"
+                          />
+                        </label>
+                        <label class="co-pill">
+                          <select
+                            class="co-task-priority" :value="task.priority"
+                            :aria-label="`混搭第 ${index + 1} 项优先级`" :disabled="parallel.saved"
+                            @change="editMixTask(index, 'priority', $event)"
+                          ><option v-for="priority in PRIORITIES" :key="priority" :value="priority">{{ priority.toUpperCase() }}</option></select>
+                        </label>
+                      </div>
+                    </div>
+                    <button type="button" class="co-icon-btn" :aria-label="`删除混搭第 ${index + 1} 项`" :disabled="parallel.saved" @click="removeMixTask(index)">
+                      <Trash2 :size="14" aria-hidden="true" />
+                    </button>
+                  </li>
+                </ol>
+                <div v-else class="co-empty-small">
+                  <span class="co-empty-glyph" aria-hidden="true"><ListTodo :size="15" /></span>
+                  <p>点路线上方的「+」挑选步骤，或手动添加你自己的任务。</p>
+                </div>
+              </section>
+            </div>
+          </div>
+          <footer class="co-confirm">
+            <div class="co-confirm-copy"><strong>{{ parallelConfirmTitle }}</strong><span>{{ parallelConfirmDetail }}</span></div>
+            <div class="co-confirm-actions">
+              <button v-if="parallel.saved" type="button" class="co-secondary" @click="resetParallel(true)">再写一份</button>
+              <button
+                type="button" class="co-primary" :class="{ 'is-saved': parallel.saved }"
+                :disabled="!parallelReady || parallel.busy || parallel.saving || parallel.saved" @click="confirmParallel"
+              >{{ parallelConfirmLabel }}</button>
             </div>
           </footer>
         </section>
@@ -1093,6 +1550,37 @@ onBeforeRouteLeave(() => {
 .co-empty-small { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border: 1px dashed #e2d3c1; border-radius: 12px; background: rgba(253, 249, 243, .55); color: #8b7968; font-size: 12px; line-height: 1.6; text-align: left; }
 .co-empty-small p { margin: 0; }
 .co-empty-glyph { width: 28px; height: 28px; flex: none; border-radius: 9px; display: grid; place-items: center; background: #f6eee4; color: #a08369; }
+
+/* 平行人生沙盒 */
+.co-route-mode { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 2px; }
+.co-routes { display: flex; flex-direction: column; gap: 11px; margin-top: 12px; }
+.co-route { padding: 12px 13px 10px; border: 1px solid #e9ddcd; border-radius: 14px; background: #fdfaf5; transition: border-color .2s ease, box-shadow .2s ease, background .2s ease; }
+.co-route.is-chosen { border-color: #c98e68; background: linear-gradient(135deg, #fff7ed, #fdfaf5 70%); box-shadow: 0 8px 22px -18px rgba(138, 62, 28, .6); }
+.co-route-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.co-route-pick { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 9px; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; font-family: inherit; }
+.co-route-pick:disabled { cursor: default; }
+.co-route-key { flex: none; padding: 3px 8px; border-radius: 8px; background: #f3e4d2; color: #8b5a3c; font-size: 10.5px; font-weight: 600; }
+.co-route-name { font-family: var(--serif); font-size: 17px; font-weight: 700; color: #2f241b; letter-spacing: .02em; }
+.co-route-pick small { width: 100%; font-size: 11.5px; line-height: 1.55; color: #8c7967; }
+.co-route-check { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--co-sage); color: #fff; }
+.co-route-facts { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 8px; font-size: 11px; line-height: 1.6; color: #735f4e; }
+.co-route-facts span { max-width: 100%; }
+.co-route-facts strong { font-weight: 600; color: #9a5c33; }
+.co-route-tasks-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 9px 0 2px; padding-top: 8px; border-top: 1px dashed #ecdfd0; font-size: 11px; font-weight: 500; color: #8b7867; }
+.co-route-task-add { border: 0; background: transparent; color: var(--co-accent-deep); font-family: inherit; font-size: 11px; cursor: pointer; padding: 2px 4px; border-radius: 6px; }
+.co-route-task-add:hover:not(:disabled) { background: #fbf0e5; }
+.co-route-task-add:disabled { opacity: .4; cursor: default; }
+.co-route-tasks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.co-route-task { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 7px 2px; }
+.co-route-task + .co-route-task { border-top: 1px solid #f4ece1; }
+.co-route-task-index { width: 19px; height: 19px; margin-top: 2px; border-radius: 50%; border: 1.5px solid #dcc9b4; display: grid; place-items: center; color: #93775f; font-family: Georgia, "Times New Roman", serif; font-size: 10px; font-weight: 700; }
+.co-route-task-body { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.co-route-task-title { width: 100%; padding: 0; border: 0; outline: 0; background: transparent; font-family: var(--sans); font-size: 12.5px; font-weight: 500; line-height: 1.5; color: #382b21; }
+.co-route-task-title::placeholder { color: #b7a695; font-weight: 400; }
+.co-mix-toggle { width: 20px; height: 20px; margin-top: 2px; border: 1px solid #dcc9b4; border-radius: 6px; background: #fffdf9; color: #9a7b61; font-size: 12px; line-height: 1; cursor: pointer; }
+.co-mix-toggle.is-on { background: var(--co-sage); border-color: var(--co-sage); color: #fff; }
+.co-mix-toggle:disabled { opacity: .4; cursor: default; }
+.co-mix-section { margin-top: 14px; padding-top: 10px; border-top: 1px solid #eadccb; }
 
 .co-saved { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 15px; padding: 11px 13px; border: 1px solid #d3e4d6; border-radius: 14px; background: linear-gradient(135deg, #edf5ee, #f6fbf7); animation: co-fade-up .3s ease both; }
 .co-saved-icon { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--co-sage); color: #fff; margin-top: 1px; }

@@ -27,7 +27,7 @@ class TurnMessage(BaseModel):
 class TurnInput(BaseModel):
     """一轮共创请求：模板、截至本轮的全部对话、当前草稿与手改锁定字段。"""
 
-    template: Literal["plan", "wishes"]
+    template: Literal["plan", "wishes", "parallel"]
     messages: list[TurnMessage] = Field(min_length=1, max_length=60)
     draft: dict = Field(default_factory=dict)
     locked: list[str] = Field(default_factory=list, max_length=16)
@@ -51,6 +51,13 @@ class PlanCommitInput(BaseModel):
     draft: dict
 
 
+class ParallelCommitInput(BaseModel):
+    """确认保存的平行人生选择；草稿与选择都需在服务端重新校验。"""
+
+    draft: dict
+    selection: dict
+
+
 class PlanCommitOut(BaseModel):
     """保存后的规划标识。"""
 
@@ -66,6 +73,7 @@ def create_router(context: WorkspaceContext) -> APIRouter:
     store = context.store
     limits = Limits(
         max_tokens=int(config.get("web.cocreate.max_tokens", 1200)),
+        parallel_max_tokens=int(config.get("web.cocreate.parallel_max_tokens", 2600)),
         timeout=int(config.get("web.cocreate.timeout_seconds", 40)),
         max_messages=int(config.get("web.cocreate.max_messages", 30)),
         max_tasks=int(config.get("web.cocreate.max_tasks", 30)),
@@ -101,6 +109,16 @@ def create_router(context: WorkspaceContext) -> APIRouter:
         """把规划草稿保存为一条规划记录；校验失败时不落库。"""
         try:
             data = cocreate.plan_payload(payload.draft, limits=limits)
+        except CocreateInputError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        row = store.save("plan", validate_plan(data))
+        return PlanCommitOut(id=row["id"], version=row["version"], title=row["data"]["title"])
+
+    @router.post("/api/cocreate/parallel/plans", status_code=201, response_model=PlanCommitOut)
+    def commit_parallel(payload: ParallelCommitInput) -> PlanCommitOut:
+        """把选中的人生路线保存为既有规划；每条路线/混搭任务成为一个阶段。"""
+        try:
+            data = cocreate.plan_payload_from_parallel(payload.draft, payload.selection, limits=limits)
         except CocreateInputError as exc:
             raise HTTPException(400, str(exc)) from exc
         row = store.save("plan", validate_plan(data))

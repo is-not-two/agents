@@ -1725,6 +1725,27 @@
         "title": "Message",
         "type": "object"
       },
+      "ParallelCommitInput": {
+        "description": "确认保存的平行人生选择；草稿与选择都需在服务端重新校验。",
+        "properties": {
+          "draft": {
+            "additionalProperties": true,
+            "title": "Draft",
+            "type": "object"
+          },
+          "selection": {
+            "additionalProperties": true,
+            "title": "Selection",
+            "type": "object"
+          }
+        },
+        "required": [
+          "draft",
+          "selection"
+        ],
+        "title": "ParallelCommitInput",
+        "type": "object"
+      },
       "PlanCommitInput": {
         "description": "确认保存的规划草稿；服务端重新归一化并走既有规划校验。",
         "properties": {
@@ -2936,7 +2957,8 @@
           "template": {
             "enum": [
               "plan",
-              "wishes"
+              "wishes",
+              "parallel"
             ],
             "title": "Template",
             "type": "string"
@@ -4897,6 +4919,45 @@
           }
         },
         "summary": "Chat"
+      }
+    },
+    "/api/cocreate/parallel/plans": {
+      "post": {
+        "description": "把选中的人生路线保存为既有规划；每条路线/混搭任务成为一个阶段。",
+        "operationId": "commit_parallel_api_cocreate_parallel_plans_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ParallelCommitInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanCommitOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Commit Parallel"
       }
     },
     "/api/cocreate/plans": {
