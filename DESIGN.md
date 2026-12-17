@@ -1,5 +1,14 @@
 # 本地个人知识与人生规划工作台
 
+## 2026-12-17 · 平行人生沙盒（AI 共创第三模板）
+
+- 需求：用户要在「AI 共创」里加入创造性玩法。选型为**平行人生沙盒**最小版——同一目标一次给出「稳健 / 激进 / 折中」三条真实不同的路线，用户单选一条或按任务混搭，确认后写入既有规划体系；未选路线作为说明留在规划 description 里做参照。
+- 后端：`platform/cocreate.py` 新增 `parallel` 模板（`topic` + 三路线；每条路线含 key/name/tagline/timeline/risk/reversibility/fit/avoid/tasks），归一化去重 key、每路线最多 8 步、草稿上限沿用 max_tasks=30。新增 `plan_payload_from_parallel(draft, selection)`，支持 `single`（一条路线一阶段）、`mix`（多条路线多阶段）、`custom`（挑选任务进「我的混搭」阶段），最终走既有 `validate_plan → store.save("plan")`，节点 kind=main；路线对比写进 description。路由新增 `POST /api/cocreate/parallel/plans`；`config/prompts.yaml#cocreate.parallel` 要求三路线在投入/风险/可逆性/适合人群上真差异、首次直接生成、选路时不清空 routes；`config/web.yaml#web.cocreate.parallel_max_tokens=2600`，turn 调用按模板选择 token 上限。
+- 前端：`CoCreateView.vue` 加第三 tab「平行人生」（GitBranch 图标）；草稿区展示目标主题、三条路线卡片（周期/风险/可逆/适合/不宜 + 可编辑任务与日期优先级）、单选高亮与「混搭任务」模式（从各路线勾选步骤 + 手动增删，任务级加入/移除）；确认按钮按缺项禁用，保存后 banner + 路由到「人生规划」。对话仍一次只发一轮、锁定仍由手改触发、撤销/重新开始复用同一栈。
+- 验证：`tests/test_cocreate.py` 从 37→**47 passed**（三路线归一化、重复 key 丢弃、单选/混搭/custom 落库过 `validate_plan`、非法输入 5 组、parallel token 预算、提示词配置 3 模板）；本地真实调用 `plan_payload_from_parallel → validate_plan` 的 single/custom 两条载荷均通过。`vue-tsc + vite build` 通过（CoCreateView chunk 44.35kB）；`scripts/ci_gate.py` 全绿（ruff / OpenAPI 227 paths / 前端接口 85 条引用 / Vue wheel / 纯逻辑 pytest），日志 `output/web/cocreate-integration-20261217/ci_gate_parallel.log`。`docs/openapi.json` 226→227 paths（新增 parallel/plans）。
+- 架构边界：确认前不落库、失败不改草稿、心愿仍走既有私密接口、草稿仍在页面内存（跨刷新恢复仍未做）；本轮未做 SSE 流式与保存幂等键，未部署 8771、未做真实模型 E2E（需服务器与模型，属独立步骤）。
+- 回退：删除 `parallel` 模板分支与 `/api/cocreate/parallel/plans`、还原三份配置与 OpenAPI 快照即可；不影响 plan/wishes 既有数据与逻辑。
+
 ## 2026-12-17 · AI 共创工作台接入时列（规划 + 心愿）
 
 - 背景：静态演示（`output/web/cocreate-demo-20261217/index.html`）获用户确认后，把「对话逐轮长草稿、手改锁定、撤销、确认才落库」落进本体：`规划 › AI 共创`（`#/module/cocreate`，`CoCreateView.vue`），模板 `人生规划` 与 `心愿清单`。
