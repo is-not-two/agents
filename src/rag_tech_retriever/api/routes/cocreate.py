@@ -75,6 +75,7 @@ def create_router(context: WorkspaceContext) -> APIRouter:
         max_tokens=int(config.get("web.cocreate.max_tokens", 1200)),
         parallel_max_tokens=int(config.get("web.cocreate.parallel_max_tokens", 2600)),
         timeout=int(config.get("web.cocreate.timeout_seconds", 40)),
+        parallel_timeout=int(config.get("web.cocreate.parallel_timeout_seconds", 100)),
         max_messages=int(config.get("web.cocreate.max_messages", 30)),
         max_tasks=int(config.get("web.cocreate.max_tasks", 30)),
         max_wishes=int(config.get("web.cocreate.max_wishes", 30)),

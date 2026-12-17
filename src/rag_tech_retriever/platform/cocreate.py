@@ -82,6 +82,7 @@ class Limits:
     max_tokens: int = 1200
     parallel_max_tokens: int = 2600
     timeout: int = 40
+    parallel_timeout: int = 100
     max_messages: int = 30
     max_tasks: int = 30
     max_wishes: int = 30
@@ -503,8 +504,9 @@ def cocreate_turn(
             "temperature": TEMPERATURE,
             "stream": False,
         }
+        timeout = limits.parallel_timeout if template == "parallel" else limits.timeout
         try:
-            envelope = post_chat(config, body, limits.timeout, DEFAULT_CONTEXT_CHARS)
+            envelope = post_chat(config, body, timeout, DEFAULT_CONTEXT_CHARS)
             content = envelope["choices"][0]["message"]["content"]
         except ProviderError as exc:
             logger.warning("cocreate provider error status=%s code=%s attempt=%s",

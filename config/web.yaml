@@ -40,6 +40,8 @@ web:
     max_tokens: 1200
     # 平行人生一次生成三条路线，输出量约为普通模板两倍。
     parallel_max_tokens: 2600
+    # 真实实测：三路线生成单次耗时约 37–40s+，40s 超时两次重试共 80s 后失败。
+    parallel_timeout_seconds: 100
     timeout_seconds: 40
     max_messages: 30
     max_tasks: 30
