@@ -25,6 +25,7 @@ export const CATEGORIES: Category[] = [
     { id: "evaluation", name: "检索评测", desc: "向量基线与重排对照", parentModuleId: "documents" },
   ] },
   { id: "planning", name: "规划", icon: Map, tint: "mauve", caption: "把长期方向拆成眼前能做的事。", modules: [
+    { id: "cocreate", name: "AI 共创", desc: "把方向聊成规划，把心愿记下来" },
     { id: "planning", name: "人生规划", desc: "安排主线和支线" },
     { id: "stages", name: "阶段记录", desc: "回看当前阶段的进展" },
     { id: "lessons", name: "谨记名单", desc: "记录踩过的坑" },

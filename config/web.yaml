@@ -35,6 +35,13 @@ web:
     max_input_chars: 4000
     max_tokens: 800
     timeout_seconds: 25
+  # AI 共创：每轮调用一次模型更新草稿；确认前不落库，心愿保存走私密接口。
+  cocreate:
+    max_tokens: 1200
+    timeout_seconds: 40
+    max_messages: 30
+    max_tasks: 30
+    max_wishes: 30
   # Boss 直聘投递同步与自动动作：动作必须人工确认；额度按自然日统计。
   boss:
     # 每日动作上限（打招呼 / 回复分开计），触顶后拒绝新提案。

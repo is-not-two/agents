@@ -1,0 +1,487 @@
+"""AI 共创：逐轮把对话变成结构化草稿；确认前不落库，草稿只回传客户端。
+
+职责边界：
+- 本模块只做「模型调用 + JSON 解析 + 草稿归一化/锁定合并」，不读写数据库。
+- 规划草稿的落库由路由调用既有 `validate_plan` 与 `RecordStore.save` 完成；
+  心愿清单仍走既有私密加密接口，本模块不接触明文口令或票据。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass
+from datetime import date
+from uuid import uuid4
+
+from rag_tech_retriever.common.provider import (
+    DEFAULT_CONTEXT_CHARS,
+    ProviderError,
+    post_chat,
+    usage_metadata,
+)
+from rag_tech_retriever.platform.model_connection import ModelConnection, StorageError
+
+logger = logging.getLogger("shilie.cocreate")
+
+TEMPORARY_PROVIDER_STATUS = {None, 408, 429, 500, 502, 503, 504}
+RETRY_NOTE = (
+    "上一条回复无法解析为约定的 JSON（必须包含 reply、suggestions、draft）。"
+    "请只返回一个合法的 JSON 对象，不要代码块、解释或前后缀。"
+)
+ATTEMPTS = 2
+LOCK_LABELS = {
+    "title": "规划名称",
+    "kind": "类型",
+    "description": "为什么重要",
+    "tasks": "行动步骤",
+    "wishes": "心愿清单",
+}
+
+TEMPLATES = ("plan", "wishes")
+PLAN_FIELDS = ("title", "kind", "description", "tasks")
+WISH_FIELDS = ("wishes",)
+PRIORITIES = ("p0", "p1", "p2", "p3")
+WISH_CATEGORIES = ("旅行", "物件", "体验", "成长", "生活", "心愿")
+
+TITLE_LIMIT = 160
+DESCRIPTION_LIMIT = 4000
+NOTE_LIMIT = 2000
+PRICE_LIMIT = 40
+REPLY_LIMIT = 4000
+SUGGESTION_LIMIT = 4
+SUGGESTION_CHARS = 24
+MAX_LOCKED = 16
+TEMPERATURE = 0.4
+
+_DATE_PATTERN = re.compile(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$")
+_FENCE_PATTERN = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
+
+
+class CocreateError(RuntimeError):
+    """模型不可用或返回内容不可用；可安全回传给客户端。"""
+
+
+class CocreateInputError(ValueError):
+    """客户端输入不符合共创协议（不是模型故障）。"""
+
+
+@dataclass(frozen=True)
+class Limits:
+    """单次共创调用的边界；由路由从 web.yaml 读取后传入。"""
+
+    max_tokens: int = 1200
+    timeout: int = 40
+    max_messages: int = 30
+    max_tasks: int = 30
+    max_wishes: int = 30
+
+
+def _text(value: object, limit: int) -> str:
+    """把模型/客户端给出的标量收敛成定长文本；对象与布尔值一律视为空。"""
+    if value is None or isinstance(value, bool):
+        return ""
+    if isinstance(value, (int, float)):
+        value = str(value)
+    if not isinstance(value, str):
+        return ""
+    return value.strip()[:limit]
+
+
+def _due_date(value: object) -> str:
+    """只接受真实存在的日期；斜杠或一位月日会被规整成 YYYY-MM-DD，其余置空。"""
+    raw = _text(value, 24)
+    match = _DATE_PATTERN.match(raw)
+    if not match:
+        return ""
+    try:
+        return date(int(match.group(1)), int(match.group(2)), int(match.group(3))).isoformat()
+    except ValueError:
+        return ""
+
+
+def _plan_kind(value: object, fallback: str = "main") -> str:
+    raw = _text(value, 16).lower()
+    if raw in {"main", "主线"}:
+        return "main"
+    if raw in {"side", "支线"}:
+        return "side"
+    return fallback
+
+
+def _normalize_task(raw: object) -> dict | None:
+    """单条行动步骤；名称为空或不是对象的条目直接丢弃。"""
+    if not isinstance(raw, dict):
+        return None
+    title = _text(raw.get("title"), TITLE_LIMIT)
+    if not title:
+        return None
+    priority = _text(raw.get("priority"), 8).lower()
+    return {
+        "title": title,
+        "due_date": _due_date(raw.get("due_date")),
+        "priority": priority if priority in PRIORITIES else "p2",
+    }
+
+
+def _normalize_plan(raw: object, fallback: dict, limits: Limits) -> dict:
+    """草稿缺字段或类型不对时保留上一版；列表字段只要给了数组就以数组为准。"""
+    result = {
+        "title": fallback["title"],
+        "kind": fallback["kind"],
+        "description": fallback["description"],
+        "tasks": [dict(item) for item in fallback["tasks"]],
+    }
+    if not isinstance(raw, dict):
+        return result
+    if "title" in raw:
+        result["title"] = _text(raw.get("title"), TITLE_LIMIT)
+    if "kind" in raw:
+        result["kind"] = _plan_kind(raw.get("kind"), result["kind"])
+    if "description" in raw:
+        result["description"] = _text(raw.get("description"), DESCRIPTION_LIMIT)
+    if isinstance(raw.get("tasks"), list):
+        tasks: list[dict] = []
+        for item in raw["tasks"]:
+            task = _normalize_task(item)
+            if task is not None:
+                tasks.append(task)
+            if len(tasks) >= limits.max_tasks:
+                break
+        result["tasks"] = tasks
+    return result
+
+
+def _normalize_wish(raw: object) -> dict | None:
+    """单件心愿；名称为空的卡片丢弃，分类不在白名单时回落为「心愿」。"""
+    if not isinstance(raw, dict):
+        return None
+    title = _text(raw.get("title"), TITLE_LIMIT)
+    if not title:
+        return None
+    category = _text(raw.get("category"), 16)
+    return {
+        "title": title,
+        "category": category if category in WISH_CATEGORIES else "心愿",
+        "price": _text(raw.get("price"), PRICE_LIMIT),
+        "note": _text(raw.get("note"), NOTE_LIMIT),
+    }
+
+
+def _normalize_wishes(raw: object, fallback: dict, limits: Limits) -> dict:
+    result = {"wishes": [dict(item) for item in fallback["wishes"]]}
+    if isinstance(raw, dict) and isinstance(raw.get("wishes"), list):
+        wishes: list[dict] = []
+        for item in raw["wishes"]:
+            wish = _normalize_wish(item)
+            if wish is not None:
+                wishes.append(wish)
+            if len(wishes) >= limits.max_wishes:
+                break
+        result["wishes"] = wishes
+    return result
+
+
+def _empty_draft(template: str, limits: Limits) -> dict:
+    if template == "plan":
+        return {"title": "", "kind": "main", "description": "", "tasks": []}
+    if template == "wishes":
+        return {"wishes": []}
+    raise CocreateInputError("未知的共创模板")
+
+
+def allowed_fields(template: str) -> tuple[str, ...]:
+    """可手改锁定/可被 AI 更新的顶层字段。"""
+    if template == "plan":
+        return PLAN_FIELDS
+    if template == "wishes":
+        return WISH_FIELDS
+    raise CocreateInputError("未知的共创模板")
+
+
+def normalize_draft(
+    template: str,
+    raw: object,
+    fallback: dict | None = None,
+    *,
+    limits: Limits = Limits(),
+) -> dict:
+    """把任意来源的草稿归一化成该模板的规范结构。
+
+    fallback 为上一版已归一化的草稿：模型漏掉的字段沿用上一版，避免一輪回复
+    把整份草稿清空。fallback 为空时以空草稿为底。
+    """
+    allowed_fields(template)
+    base = _empty_draft(template, limits)
+    if isinstance(fallback, dict):
+        base = normalize_draft(template, fallback, None, limits=limits)
+    if template == "plan":
+        return _normalize_plan(raw, base, limits)
+    if template == "wishes":
+        return _normalize_wishes(raw, base, limits)
+    raise CocreateInputError("未知的共创模板")  # pragma: no cover - allowed_fields 已拦截
+
+
+def clean_locked(template: str, locked: object) -> list[str]:
+    """去重并丢弃不属于该模板的锁定字段名。"""
+    fields = allowed_fields(template)
+    if not isinstance(locked, (list, tuple)):
+        return []
+    result: list[str] = []
+    for item in locked:
+        if isinstance(item, str) and item in fields and item not in result:
+            result.append(item)
+        if len(result) >= MAX_LOCKED:
+            break
+    return result
+
+
+def merge_locked(
+    template: str,
+    draft: dict,
+    incoming: dict,
+    locked: list[str],
+    *,
+    limits: Limits = Limits(),
+) -> dict:
+    """用客户端当前草稿覆盖锁定字段，确保 AI 不覆盖用户手改内容。"""
+    base = normalize_draft(template, incoming, None, limits=limits)
+    for field in clean_locked(template, locked):
+        draft[field] = base[field]
+    return draft
+
+
+def changed_fields(template: str, before: dict, after: dict) -> list[str]:
+    """对比前后两版归一化草稿，返回发生变化的顶层字段名。"""
+    return [field for field in allowed_fields(template) if before.get(field) != after.get(field)]
+
+
+def _loads_first_object(text: str) -> dict | None:
+    """容忍模型在 JSON 前后加解释文字，也容忍字符串里的裸控制字符。
+
+    先按严格模式解析；失败后再用 strict=False 重试（部分模型会在字符串值里
+    直接输出换行）。随后从每个 `{` 起尝试解析第一个对象，忽略前后说明文字。
+    """
+    for strict in (True, False):
+        try:
+            value = json.loads(text, strict=strict)
+            if isinstance(value, dict):
+                return value
+        except ValueError:
+            pass
+        decoder = json.JSONDecoder(strict=strict)
+        for index, char in enumerate(text):
+            if char != "{":
+                continue
+            try:
+                value, _ = decoder.raw_decode(text, index)
+            except ValueError:
+                continue
+            if isinstance(value, dict):
+                return value
+    return None
+
+
+def extract_turn(content: object) -> dict:
+    """解析模型的一次回复：reply、suggestions 与原始 draft（未归一化）。"""
+    raw = str(content or "").strip()
+    if not raw:
+        raise CocreateError("模型没有返回内容，请稍后重试")
+    fenced = _FENCE_PATTERN.match(raw)
+    if fenced:
+        raw = fenced.group(1).strip()
+    value = _loads_first_object(raw)
+    if value is None:
+        raise CocreateError("模型返回的格式不是可解析的 JSON，本次未改动草稿，请重试")
+    reply = value.get("reply")
+    if not isinstance(reply, str) or not reply.strip():
+        for key in ("message", "text"):
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate.strip():
+                reply = candidate
+                break
+    if not isinstance(reply, str) or not reply.strip():
+        raise CocreateError("模型没有返回给用户的回复，本次未改动草稿，请重试")
+    draft = value.get("draft")
+    if not isinstance(draft, dict):
+        raise CocreateError("模型没有返回可用的草稿，本次未改动草稿，请重试")
+    suggestions: list[str] = []
+    raw_suggestions = value.get("suggestions")
+    if isinstance(raw_suggestions, list):
+        for item in raw_suggestions:
+            text = _text(item, SUGGESTION_CHARS)
+            if text and text not in suggestions and len(suggestions) < SUGGESTION_LIMIT:
+                suggestions.append(text)
+    return {"reply": reply.strip()[:REPLY_LIMIT], "suggestions": suggestions, "draft": draft}
+
+
+def clean_messages(messages: object, *, limits: Limits = Limits()) -> list[dict]:
+    """校验对话历史：只允许 user/assistant、非空内容，且最后一条必须是用户消息。"""
+    if not isinstance(messages, list) or not messages:
+        raise CocreateInputError("对话消息不能为空")
+    if len(messages) > limits.max_messages:
+        raise CocreateInputError(f"对话轮次超过上限（{limits.max_messages} 条），请重新开始")
+    result: list[dict] = []
+    for item in messages:
+        if not isinstance(item, dict):
+            raise CocreateInputError("对话消息格式错误")
+        role = item.get("role")
+        content = item.get("content")
+        if role not in {"user", "assistant"}:
+            raise CocreateInputError("对话消息角色只支持 user 或 assistant")
+        if not isinstance(content, str) or not content.strip():
+            raise CocreateInputError("对话消息不能为空")
+        if len(content) > DESCRIPTION_LIMIT * 2:
+            raise CocreateInputError("单条对话消息过长，请精简后重试")
+        result.append({"role": role, "content": content.strip()})
+    if result[-1]["role"] != "user":
+        raise CocreateInputError("最后一条对话消息必须来自用户")
+    return result
+
+
+def build_chat(system: str, history: list[dict], draft: dict, locked: list[str], *, today: str = "") -> list[dict]:
+    """把系统提示词、当前草稿与锁定字段拼成 chat messages；草稿放在 system 末尾。"""
+    context = [
+        "<current_draft>",
+        json.dumps(draft, ensure_ascii=False),
+        "</current_draft>",
+        "<locked_fields>",
+        json.dumps(locked, ensure_ascii=False),
+        "</locked_fields>",
+    ]
+    if today:
+        context.append(f"今天是 {today}（UTC+8）。")
+    context.append(
+        '请只返回一个 JSON 对象：{"reply": "给用户的回应", "suggestions": ["快捷回复"], "draft": {…}}；不要代码块或额外文字。'
+    )
+    return [{"role": "system", "content": system.rstrip() + "\n\n" + "\n".join(context)}, *history]
+
+
+def _provider_message(status: int | None) -> str:
+    """把供应商状态收敛成可给用户看的提示；不泄露上游正文。"""
+    if status in (401, 403):
+        return "模型服务鉴权失败，请到「模型连接」检查配置；本次未改动草稿"
+    if status == 404:
+        return "模型名称或接口地址不正确，请到「模型连接」检查；本次未改动草稿"
+    return "模型服务暂时不可用，本次未改动草稿，请稍后重试"
+
+
+def cocreate_turn(
+    connection: ModelConnection,
+    system: str,
+    template: str,
+    messages: object,
+    incoming: object,
+    locked: object,
+    *,
+    limits: Limits = Limits(),
+    today: str = "",
+) -> dict:
+    """调用模型更新草稿并返回归一化结果；不读写数据库。
+
+    模型输出偶发不是合法 JSON 或上游偶发 5xx/超时时，自动再试一次（最多两次）：
+    格式失败会在重试请求末尾追加一条纠正提示；仍失败则抛出 CocreateError，
+    调用方据此保证「失败不改草稿」。每次重试都会记录一条不含正文的告警日志。
+    """
+    allowed_fields(template)  # 未知模板在调用模型前就拒绝
+    history = clean_messages(messages, limits=limits)
+    base = normalize_draft(template, incoming, None, limits=limits)
+    locks = clean_locked(template, locked)
+    if not isinstance(system, str) or not system.strip():
+        raise CocreateError("未配置共创提示词，请检查服务器配置")
+    try:
+        config = connection.load()
+    except StorageError as exc:
+        raise CocreateError("无法读取模型连接，请检查服务器配置") from exc
+    if not all(config.get(key) for key in ("api_key", "base_url", "model")):
+        raise CocreateError("尚未配置模型连接，无法使用 AI 共创")
+    request_messages = build_chat(system, history, base, locks, today=today)
+    parsed: dict | None = None
+    envelope: dict | None = None
+    last_error = "模型未返回可用结果，本次未改动草稿，请稍后重试"
+    for attempt in range(ATTEMPTS):
+        body = {
+            "model": config["model"],
+            "messages": request_messages,
+            "max_tokens": limits.max_tokens,
+            "temperature": TEMPERATURE,
+            "stream": False,
+        }
+        try:
+            envelope = post_chat(config, body, limits.timeout, DEFAULT_CONTEXT_CHARS)
+            content = envelope["choices"][0]["message"]["content"]
+        except ProviderError as exc:
+            logger.warning("cocreate provider error status=%s code=%s attempt=%s",
+                           exc.status, exc.code, attempt + 1)
+            last_error = _provider_message(exc.status)
+            if attempt + 1 < ATTEMPTS and exc.status in TEMPORARY_PROVIDER_STATUS:
+                continue
+            raise CocreateError(last_error) from exc
+        except (KeyError, IndexError, TypeError) as exc:
+            logger.warning("cocreate invalid envelope attempt=%s", attempt + 1)
+            last_error = "模型未返回可用结果，本次未改动草稿，请稍后重试"
+            if attempt + 1 < ATTEMPTS:
+                continue
+            raise CocreateError(last_error) from exc
+        try:
+            parsed = extract_turn(content)
+            break
+        except CocreateError as exc:
+            logger.warning("cocreate unusable reply attempt=%s: %s", attempt + 1, exc)
+            last_error = str(exc)
+            if attempt + 1 < ATTEMPTS:
+                request_messages = [*request_messages, {"role": "user", "content": RETRY_NOTE}]
+                continue
+            raise
+    if parsed is None or envelope is None:  # pragma: no cover - 循环内已抛出
+        raise CocreateError(last_error)
+    raw_draft = normalize_draft(template, parsed["draft"], base, limits=limits)
+    attempted = changed_fields(template, base, raw_draft)
+    preserved = [LOCK_LABELS[field] for field in locks if field in attempted]
+    updated = merge_locked(template, raw_draft, base, locks, limits=limits)
+    reply = parsed["reply"]
+    if preserved:
+        # 模型可能仍尝试改动手改字段；明确告诉用户那些内容被保留了，避免回复与草稿不一致。
+        reply = f"{reply}\n\n（已保留你手改的{'、'.join(preserved)}，没有被 AI 覆盖。）"
+    return {
+        "reply": reply,
+        "suggestions": parsed["suggestions"],
+        "draft": updated,
+        "changed": changed_fields(template, base, updated),
+        "model": config["model"],
+        "usage": usage_metadata(envelope.get("usage")),
+    }
+
+
+def plan_payload(draft: object, *, limits: Limits = Limits()) -> dict:
+    """把归一化的规划草稿转成 validate_plan 可接受的规划文档（尚未校验）。
+
+    所有任务放进同一个阶段「行动步骤」；节点类型跟随规划类型，避免主线规划
+    下出现支线节点之类的规则冲突。至少需要名称与一项行动步骤。
+    """
+    clean = normalize_draft("plan", draft, None, limits=limits)
+    if not clean["title"]:
+        raise CocreateInputError("请填写规划名称")
+    if not clean["tasks"]:
+        raise CocreateInputError("至少需要一项行动步骤")
+    nodes = [
+        {
+            "id": uuid4().hex,
+            "title": task["title"],
+            "description": "",
+            "due_date": task["due_date"],
+            "done": False,
+            "priority": task["priority"],
+            "parent_id": "",
+            "requires": [],
+            "kind": clean["kind"],
+        }
+        for task in clean["tasks"]
+    ]
+    return {
+        "title": clean["title"],
+        "kind": clean["kind"],
+        "description": clean["description"],
+        "acts": [{"id": uuid4().hex, "title": "行动步骤", "description": "", "nodes": nodes}],
+    }

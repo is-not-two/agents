@@ -26,6 +26,7 @@ from rag_tech_retriever.api.routes import automation, history, knowledge, planni
 from rag_tech_retriever.api.routes import bookmarks as bookmark_routes
 from rag_tech_retriever.api.routes import capabilities as capability_routes
 from rag_tech_retriever.api.routes import chat as chat_routes
+from rag_tech_retriever.api.routes import cocreate as cocreate_routes
 from rag_tech_retriever.api.routes import collaboration as collaboration_routes
 from rag_tech_retriever.api.routes import draft_projects as draft_project_routes
 from rag_tech_retriever.api.routes import evaluation as evaluation_routes
@@ -564,6 +565,7 @@ def create_app(
         connection_routes,
         private_routes,
         prompt_routes,
+        cocreate_routes,
         capability_routes,
         mcp_routes,
         evaluation_routes,

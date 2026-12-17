@@ -37,6 +37,7 @@ PURE_LOGIC_TESTS = [
     "tests/test_deploy_preview_isolated.py",
     "tests/test_trash_overview.py",
     "tests/test_prompt_optimizer.py",
+    "tests/test_cocreate.py",
     "tests/test_wheel_assets.py",
     "tests/test_vue_source_layout.py",
     "tests/test_release_fixture_hashes.py",

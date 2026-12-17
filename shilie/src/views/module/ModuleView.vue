@@ -14,6 +14,7 @@ const Documents = defineAsyncComponent(() => import("./items/DocumentsSearchView
 const Jobs = defineAsyncComponent(() => import("./items/JobsListView.vue"));
 const Capabilities = defineAsyncComponent(() => import("./items/CompanyCapabilitiesView.vue"));
 const Planning = defineAsyncComponent(() => import("./items/PlanningView.vue"));
+const CoCreate = defineAsyncComponent(() => import("./items/CoCreateView.vue"));
 const Connection = defineAsyncComponent(() => import("./items/ConnectionView.vue"));
 const Appearance = defineAsyncComponent(() => import("./items/AppearanceView.vue"));
 const Weekly = defineAsyncComponent(() => import("./items/WeeklyView.vue"));
@@ -41,7 +42,7 @@ const jobTables = ["jobs", "resumes", "company-capabilities", "job-insights", "j
 <template>
   <div class="page-frame">
     <template v-if="found">
-      <header class="page-heading glass" :data-tint="found.category.tint">
+      <header class="page-heading glass" :class="{ 'page-heading--compact': found.module.id === 'cocreate' }" :data-tint="found.category.tint">
         <p class="page-parent">{{ found.category.name }}</p>
         <h1>{{ found.module.name }}</h1><p v-if="found.module.desc">{{ found.module.desc }}</p>
       </header>
@@ -54,6 +55,7 @@ const jobTables = ["jobs", "resumes", "company-capabilities", "job-insights", "j
       <Jobs v-else-if="found.module.id === 'jobs'" />
       <Capabilities v-else-if="found.module.id === 'company-capabilities'" />
       <Planning v-else-if="found.module.id === 'planning'" />
+      <CoCreate v-else-if="found.module.id === 'cocreate'" />
       <Connection v-else-if="found.module.id === 'connections'" />
       <Appearance v-else-if="found.module.id === 'appearance'" />
       <Weekly v-else-if="found.module.id === 'job-weekly'" />

@@ -1725,6 +1725,45 @@
         "title": "Message",
         "type": "object"
       },
+      "PlanCommitInput": {
+        "description": "确认保存的规划草稿；服务端重新归一化并走既有规划校验。",
+        "properties": {
+          "draft": {
+            "additionalProperties": true,
+            "title": "Draft",
+            "type": "object"
+          }
+        },
+        "required": [
+          "draft"
+        ],
+        "title": "PlanCommitInput",
+        "type": "object"
+      },
+      "PlanCommitOut": {
+        "description": "保存后的规划标识。",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "title"
+        ],
+        "title": "PlanCommitOut",
+        "type": "object"
+      },
       "PlanInput": {
         "additionalProperties": false,
         "properties": {
@@ -2867,6 +2906,124 @@
           "name"
         ],
         "title": "ToolCallInput",
+        "type": "object"
+      },
+      "TurnInput": {
+        "description": "一轮共创请求：模板、截至本轮的全部对话、当前草稿与手改锁定字段。",
+        "properties": {
+          "draft": {
+            "additionalProperties": true,
+            "title": "Draft",
+            "type": "object"
+          },
+          "locked": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Locked",
+            "type": "array"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/TurnMessage"
+            },
+            "maxItems": 60,
+            "minItems": 1,
+            "title": "Messages",
+            "type": "array"
+          },
+          "template": {
+            "enum": [
+              "plan",
+              "wishes"
+            ],
+            "title": "Template",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template",
+          "messages"
+        ],
+        "title": "TurnInput",
+        "type": "object"
+      },
+      "TurnMessage": {
+        "description": "一条对话消息；只有 user / assistant 两种角色。",
+        "properties": {
+          "content": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "TurnMessage",
+        "type": "object"
+      },
+      "TurnOut": {
+        "description": "模型回复、快捷回复与合并锁定字段后的完整草稿。",
+        "properties": {
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "draft": {
+            "additionalProperties": true,
+            "title": "Draft",
+            "type": "object"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          },
+          "suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          },
+          "template": {
+            "title": "Template",
+            "type": "string"
+          },
+          "usage": {
+            "additionalProperties": true,
+            "title": "Usage",
+            "type": "object"
+          }
+        },
+        "required": [
+          "template",
+          "reply",
+          "suggestions",
+          "draft",
+          "changed",
+          "model",
+          "usage"
+        ],
+        "title": "TurnOut",
         "type": "object"
       },
       "UnlockInput": {
@@ -4742,6 +4899,84 @@
         "summary": "Chat"
       }
     },
+    "/api/cocreate/plans": {
+      "post": {
+        "description": "把规划草稿保存为一条规划记录；校验失败时不落库。",
+        "operationId": "commit_plan_api_cocreate_plans_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanCommitInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanCommitOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Commit Plan"
+      }
+    },
+    "/api/cocreate/turn": {
+      "post": {
+        "description": "调用模型一次：确认前不写库，失败时不改动任何草稿。",
+        "operationId": "turn_api_cocreate_turn_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TurnInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Turn"
+      }
+    },
     "/api/collaborations": {
       "get": {
         "operationId": "runs_api_collaborations_get",
@@ -5420,6 +5655,148 @@
           }
         },
         "summary": "Admin Command"
+      }
+    },
+    "/api/community/admin/moderation-queue": {
+      "get": {
+        "description": "待审队列：待审帖子与待定可见性问题，一次返回。",
+        "operationId": "admin_moderation_queue_api_community_admin_moderation_queue_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Moderation Queue Api Community Admin Moderation Queue Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Moderation Queue"
+      }
+    },
+    "/api/community/admin/overview": {
+      "get": {
+        "description": "组织总览：成员、邀请、会话、内容与留痕的只读聚合。",
+        "operationId": "admin_overview_api_community_admin_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Overview Api Community Admin Overview Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Admin Overview"
+      }
+    },
+    "/api/community/admin/sessions": {
+      "get": {
+        "description": "在线会话：只给成员身份与时间窗，绝不返回会话令牌摘要。",
+        "operationId": "admin_sessions_api_community_admin_sessions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_expired",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Expired",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Sessions Api Community Admin Sessions Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Sessions"
+      }
+    },
+    "/api/community/admin/settings": {
+      "get": {
+        "description": "运行时生效配置的只读投影；来源写清楚，不在页面上摆不可生效的开关。",
+        "operationId": "admin_settings_api_community_admin_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Settings Api Community Admin Settings Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Admin Settings"
       }
     },
     "/api/community/applications/{target}": {
