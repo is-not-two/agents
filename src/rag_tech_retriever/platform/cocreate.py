@@ -192,6 +192,21 @@ def _normalize_wishes(raw: object, fallback: dict, limits: Limits) -> dict:
     return result
 
 
+def _route_key(raw_key: object, name: str) -> str:
+    """路线 key 归一化：优先白名单，其次按名称关键词推断，避免模型不守约定时整条不可用。"""
+    key = _text(raw_key, 16).lower()
+    if key in ROUTE_KEYS:
+        return key
+    text = (name + " " + _text(raw_key, 32)).lower()
+    if any(token in text for token in ("稳健", "保守", "稳妥", "steady", "conservative")):
+        return "steady"
+    if any(token in text for token in ("激进", "冲刺", "冒险", "aggressive", "bold")):
+        return "aggressive"
+    if any(token in text for token in ("折中", "平衡", "兼顾", "balanced", "moderate", "hybrid")):
+        return "balanced"
+    return ""
+
+
 def _normalize_route(raw: object) -> dict | None:
     """单条人生路线；名称为空或类型不对的条目直接丢弃。"""
     if not isinstance(raw, dict):
@@ -199,7 +214,7 @@ def _normalize_route(raw: object) -> dict | None:
     name = _text(raw.get("name"), ROUTE_TITLE_LIMIT)
     if not name:
         return None
-    key = _text(raw.get("key"), 16)
+    key = _route_key(raw.get("key"), name)
     tasks: list[dict] = []
     if isinstance(raw.get("tasks"), list):
         for item in raw["tasks"][:MAX_ROUTE_TASKS]:
@@ -207,7 +222,7 @@ def _normalize_route(raw: object) -> dict | None:
             if task is not None:
                 tasks.append(task)
     route: dict[str, object] = {
-        "key": key if key in ROUTE_KEYS else "",
+        "key": key,
         "name": name,
         "tagline": _text(raw.get("tagline"), ROUTE_TITLE_LIMIT),
         "tasks": tasks,
@@ -220,7 +235,11 @@ def _normalize_route(raw: object) -> dict | None:
 
 
 def _normalize_parallel(raw: object, fallback: dict, limits: Limits) -> dict:
-    """平行人生草稿：主题文本 + 最多三条路线；模型漏字段时沿用上一版。"""
+    """平行人生草稿：主题文本 + 最多三条路线；模型漏字段时沿用上一版。
+
+    模型可能把 key 写成中文或漏掉；按名称推断后仍无法归类时，按出现顺序补齐
+    为 steady/aggressive/balanced，保证前端与落库有稳定标识。
+    """
     result = {
         "topic": fallback.get("topic", ""),
         "routes": [dict(item) for item in fallback.get("routes", [])],
@@ -244,6 +263,11 @@ def _normalize_parallel(raw: object, fallback: dict, limits: Limits) -> dict:
             routes.append(route)
             if len(routes) >= 3:
                 break
+        # 给仍缺 key 的路线按出现顺序补位，跳过已占用的 key。
+        free_keys = [candidate for candidate in ROUTE_KEYS if candidate not in seen]
+        for route in routes:
+            if not route["key"] and free_keys:
+                route["key"] = free_keys.pop(0)
         result["routes"] = routes
     return result
 

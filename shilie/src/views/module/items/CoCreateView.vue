@@ -215,7 +215,11 @@ const mixTasks = ref<RouteTask[]>([]);
 
 const sortedRoutes = computed<LifeRoute[]>(() => {
   const routes = [...parallel.draft.routes];
-  return routes.sort((a, b) => ROUTE_ORDER.indexOf(a.key) - ROUTE_ORDER.indexOf(b.key));
+  const rank = (key: string) => {
+    const index = ROUTE_ORDER.indexOf(key);
+    return index < 0 ? ROUTE_ORDER.length : index;
+  };
+  return routes.sort((a, b) => rank(a.key) - rank(b.key));
 });
 const selectedRoute = computed(() => sortedRoutes.value.find(route => route.key === chosenKey.value) ?? sortedRoutes.value[0]);
 const parallelMissing = computed<string[]>(() => {
@@ -618,8 +622,8 @@ function applyTurn(state: AnyState, before: PlanDraft | WishesDraft | ParallelDr
     }
     if (result.changed.includes("topic") || result.changed.includes("routes")) {
       markFresh(state.fresh, "field:routes");
-      const hasSteady = state.draft.routes.some(route => route.key === "steady");
-      if (hasSteady && !chosenKey.value) chosenKey.value = "steady";
+      const keys = state.draft.routes.map(route => route.key);
+      if (!keys.includes(chosenKey.value)) chosenKey.value = keys[0] ?? "";
     }
   }
   state.messages.push({
@@ -778,7 +782,7 @@ async function confirmParallel() {
   parallel.error = "";
   const selection = routeMode.value === "custom"
     ? { mode: "custom", tasks: mixTasks.value.map(task => ({ ...task })) }
-    : { mode: "single", key: chosenKey.value };
+    : { mode: "single", key: selectedRoute.value?.key ?? chosenKey.value };
   try {
     const saved = await send<{ id: string; version: number; title: string }>("cocreate/parallel/plans", {
       draft: clone(parallel.draft),
