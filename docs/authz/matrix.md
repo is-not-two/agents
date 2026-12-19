@@ -193,3 +193,6 @@ CASES = load_matrix("docs/authz/matrix.md")   # [(perm, role, expect_allowed, co
 
 验证：`tests/test_admin_console.py`（16 项，需 `QA_BASE_URL` + 账号）+ `output/web/admin-formalize-20261208/verify-admin.mjs`（17 项浏览器）。
 
+
+### 权限补测范围（当前版本）
+保留现行权限：工作区所有者和有效 moderator 可读后台设置，普通会员禁止读取。设置只读。四角色与设置写入等 86 项目标规格待开发，不计通过。现行权限另测 75 次请求，不替代目标规格。

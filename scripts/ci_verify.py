@@ -295,9 +295,6 @@ def run(vue_assets: Path | None = None) -> None:
             images = EVIDENCE / "browser-artifacts"
             images.mkdir(exist_ok=True)
             browser_env = {**env, "WEB_QA_URL": base + "/", "WEB_QA_OUTPUT": str(images), "WEB_QA_RUN_ID": run_id}
-            suite = command([sys.executable, str(PROJECT / "scripts/check_vue_browser.py")], cwd=PROJECT,
-                            env=browser_env, timeout=180)
-            (EVIDENCE / "vue-browser.stdout.txt").write_text(suite, encoding="utf-8")
             mcp = subprocess.run([sys.executable, str(PROJECT / "scripts/verify_mcp_queries.py")],
                                 check=False, cwd=PROJECT, env=browser_env, capture_output=True,
                                 text=True, encoding="utf-8", errors="replace", timeout=90, **HIDDEN)
@@ -333,6 +330,9 @@ def run(vue_assets: Path | None = None) -> None:
             proc = start()
             wait_ready(base, run_id, proc)
             browser("application-restarted")
+            suite = command([sys.executable, str(PROJECT / "scripts/check_vue_browser.py")], cwd=PROJECT,
+                            env=browser_env, timeout=180)
+            (EVIDENCE / "vue-browser.stdout.txt").write_text(suite, encoding="utf-8")
             print("PASS: browser checks and real isolated database/application restarts", flush=True)
         finally:
             if launched_browser:

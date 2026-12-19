@@ -147,7 +147,14 @@ function goModule(id: string) { router.push("/module/" + id); activeNode.value =
         <template v-if="detail.rows.length">
           <ul class="detail-list">
             <li v-for="row in detail.rows" :key="row.id">
-              <div><strong>{{ rowTitle(row) }}</strong><small v-if="rowSub(row)">{{ rowSub(row) }}</small></div>
+              <div>
+                <strong>{{ rowTitle(row) }}</strong>
+                <RouterLink v-if="activeNode === 'collected' && rowSub(row)"
+                  :to="{ name: 'item-detail', params: { moduleId: 'job-flow', itemId: rowSub(row) }, query: { lead: row.id } }">
+                  {{ rowSub(row) }} <span aria-hidden="true">→</span>
+                </RouterLink>
+                <small v-else-if="rowSub(row)">{{ rowSub(row) }}</small>
+              </div>
               <span class="row-version">v{{ row.version }}</span>
             </li>
           </ul>

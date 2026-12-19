@@ -48,7 +48,7 @@ try {
   await jobsGroup.click();
   assert.equal(await page.locator(".category-card").count(), 5);
   assert.equal(await page.locator(".category-card:nth-child(5)").evaluate(e => getComputedStyle(e).animationDelay), "0.32s");
-  await page.locator(".stat-card b").last().filter({ hasText: /^13$/ }).waitFor();
+  await page.locator(".stat-card b").last().filter({ hasText: /^32$/ }).waitFor();
   await capture(page, "02-home.png");
   await page.locator(".category-card").filter({ has: page.getByRole("heading", { name: "求职", exact: true }) }).click();
   await page.getByRole("navigation", { name: "求职模块列表" }).waitFor();
@@ -58,8 +58,20 @@ try {
   const flowSections = page.getByRole("navigation", { name: "流水线内功能" });
   await flowSections.waitFor();
   assert.deepEqual(await flowSections.getByRole("link").allTextContents(),
-    ["投递记录", "个人简历", "目标公司能力", "岗位证据对照", "求职周报", "预面试", "AI 改简历", "单表管理"]);
-  await page.getByRole("link", { name: /松屿实验室/ }).click();
+    ["投递记录", "个人简历", "公司能力", "证据对照", "求职周报", "预面试"]);
+  await page.getByRole("button", { name: /收集岗位/ }).waitFor();
+  assert.deepEqual(await page.locator(".stage-node strong").allTextContents(), ["收集岗位", "投递", "面试", "Offer"]);
+  await page.getByRole("button", { name: /AI 改简历/ }).click();
+  await page.getByRole("button", { name: /打开模块/ }).click();
+  await page.waitForURL("**/#/module/job-resume-ai");
+  await page.goBack();
+  async function openCompany() {
+    await page.getByRole("button", { name: /收集岗位/ }).click();
+    await page.getByRole("link", { name: /松屿实验室/ }).click();
+    await page.waitForURL(url => url.hash.startsWith("#/module/job-flow/item/") &&
+      new URLSearchParams(url.hash.split("?")[1]).get("lead") === "lead-1");
+  }
+  await openCompany();
   await page.getByRole("heading", { name: "松屿实验室", exact: true, level: 1 }).waitFor();
   assert.equal(await page.getByText("潮间工作室", { exact: true }).count(), 0);
   assert.equal(await page.locator(".breadcrumbs a").count(), 3);
@@ -73,7 +85,7 @@ try {
   assert.equal(await sidebar.getByRole("link", { name: "求职流水线", exact: true }).getAttribute("aria-current"), "page");
   await capture(page, "04-company.png");
   await page.goBack();
-  await page.getByRole("heading", { name: "公司列表", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "流程视图", exact: true }).waitFor();
   await page.keyboard.press("Control+k");
   await page.getByRole("dialog", { name: "快速打开模块" }).waitFor();
   await page.getByRole("textbox", { name: "搜索模块" }).fill("个人知识库");
@@ -103,7 +115,7 @@ try {
   await page.getByText("回收站为空。", { exact: true }).waitFor();
 
   await page.getByRole("link", { name: "求职流水线", exact: true }).click();
-  await page.getByRole("link", { name: /松屿实验室/ }).click();
+  await openCompany();
   await page.getByRole("button", { name: "添加岗位" }).click();
   await page.getByLabel("岗位名称").fill("迁移验收工程师");
   await page.getByLabel("招聘原文").fill("负责可靠性测试与知识检索。");
@@ -304,9 +316,11 @@ try {
       { id: "gate", type: "approval", message: "确认合成输出" }] } } } };
   const draft = { mode: "rules", template: "generic", workflow: { title: "测试草稿", kind: "graph", nodes: [{ id: "input", type: "input" }], edges: [] },
     agents: [{ key: "worker", profile: { title: "草稿 Agent", system_prompt: "使用测试资料", mode: "text", scopes: ["docs"], generate: false, tool_ids: [] } }] };
-  await production.route("http://127.0.0.1:31744/**", async (route) => {
+  const serveBuild = async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
+    if (path === "/api/community/session") return route.fulfill({ status: 401, json: {} });
+    if (path === "/api/community/topics") return route.fulfill({ json: { items: [], next: null } });
     if (path === "/api/session") {
       if (req.method() === "POST") {
         assert.deepEqual(req.postDataJSON(), accountLogin
@@ -524,7 +538,8 @@ try {
     const kind = name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css" : name.endsWith(".webp") ? "image/webp" : "text/html";
     try { return await route.fulfill({ body: await readFile(new URL(name, dist)), contentType: kind + (kind.startsWith("text/") ? "; charset=utf-8" : "") }); }
     catch { return route.fulfill({ status: 404 }); }
-  });
+  };
+  await production.route("http://127.0.0.1:31744/**", serveBuild);
   await production.goto("http://127.0.0.1:31744/#/module/jobs");
   await production.getByRole("textbox", { name: "账号" }).fill("fixture-user");
   await production.locator("[name=password]").fill("fixture-password");
@@ -741,9 +756,47 @@ try {
   const gzipBytes = (await Promise.all(files.filter(n => n.endsWith(".js"))
     .map(async n => gzipSync(await readFile(new URL("assets/" + n, dist))).length))).reduce((a, b) => a + b, 0);
   const wallpaperBytes = (await stat(new URL("wallpaper/shilie-spring.webp", dist))).size;
-  assert(gzipBytes < 150_000);
+  console.log("PASS browser interactions: desktop, mobile and production build");
+  // Cold navigations: count every JS response through first usable render,
+  // including shared chunks, modulepreloads and asynchronous route imports.
+  async function entryBytes(path, ready) {
+    const cold = await browser.newPage({ serviceWorkers: "block" });
+    try {
+      const scripts = [], failures = [];
+      cold.on("pageerror", error => failures.push(error.message));
+      cold.on("requestfailed", request => failures.push(request.url()));
+      cold.on("response", response => {
+        if (response.request().resourceType() === "script" || new URL(response.url()).pathname.endsWith(".js")) {
+          scripts.push(response);
+        }
+      });
+      await cold.route("http://127.0.0.1:31744/**", serveBuild);
+      await cold.goto("http://127.0.0.1:31744/" + path);
+      await ready(cold).waitFor();
+      await cold.waitForLoadState("networkidle");
+      assert.deepEqual(failures, []);
+      assert(scripts.length > 0, path + ": no JS loaded");
+      let bytes = 0;
+      for (const response of scripts) {
+        assert(response.ok(), response.url());
+        bytes += gzipSync(await response.body()).length;
+      }
+      return bytes;
+    } finally {
+      await cold.close();
+    }
+  }
+  signedIn = true;
+  const entryGzipBytes = {
+    workspace: await entryBytes("#/workspace", p => p.getByRole("link", { name: "今日合成任务" })),
+    community: await entryBytes("community.html#/", p => p.getByRole("heading", { name: "工作技巧", exact: true })),
+  };
+  console.log(JSON.stringify({ entryGzipBytes, totalJsGzipBytes: gzipBytes, wallpaperBytes }));
+  for (const [name, bytes] of Object.entries(entryGzipBytes)) {
+    assert(bytes > 0 && bytes < 150_000, name + ": JS gzip " + bytes + " bytes; required < 150000");
+  }
   assert(wallpaperBytes < 200_000);
-  console.log(JSON.stringify({ ok: true, gzipBytes, wallpaperBytes, checks: "两级导航/公司隔离/旧深链/投递状态/复盘版本/简历编辑与归档（本地演示）；生产登录/今日工作区/三角色运行与刷新回看/阶段周报/通知与任务入队/Agent 和手动 DAG/审批/人工协作/复习评分/私密锁定/备份确认（模拟接口）" }));
+  console.log(JSON.stringify({ ok: true, entryGzipBytes, gzipBytes, wallpaperBytes, checks: "两级导航/公司隔离/旧深链/投递状态/复盘版本/简历编辑与归档（本地演示）；生产登录/今日工作区/三角色运行与刷新回看/阶段周报/通知与任务入队/Agent 和手动 DAG/审批/人工协作/复习评分/私密锁定/备份确认（模拟接口）" }));
 } finally {
   await browser.close();
 }

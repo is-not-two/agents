@@ -368,7 +368,15 @@ def create_router(transaction: Callable, *, public_origin: str, session_seconds:
     @router.get("/admin/settings")
     def admin_settings(request: Request, response: Response) -> dict:
         """运行时生效配置的只读投影；来源写清楚，不在页面上摆不可生效的开关。"""
-        session(request)
+        key = session(request)
+        authorized = admin_call(
+            "SELECT 1 FROM community.sessions s JOIN community.members m ON m.id=s.member_id "
+            "WHERE s.token_digest=%s AND s.expires_at>clock_timestamp() "
+            "AND m.status='active' AND m.role='moderator'",
+            (key,),
+        )
+        if not authorized:
+            raise HTTPException(403, "仅在职审核员可查看后台设置")
 
         def megabytes(value: int) -> str:
             return f"{value / 1048576:.1f} MB"
