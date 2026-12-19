@@ -74,12 +74,22 @@ function accept(){
  suggestion.value=""
  status.value="已确认，下次模拟会使用；请保存档案以便跨设备恢复"
 }
+// 未完成的分析只留在当前页面；问题或模型变化即作废。
+const pendingCouncil=ref<string[]>([])
+watch([()=>drafts.value[2],chosenModels],()=>{pendingCouncil.value=[]},{deep:true})
 async function run(){
  const q=input.value.trim(),i=mode.value
  if(!q)return
  const who=identity.value.trim()
  const call=async(role:string,evidence="")=>{
-  const res=await send<{answer:string;model:string}>("cocreate/studio",{role,goal:q,model:chosenModels.value[role]||"",evidence:evidence.slice(-12000)})
+  const guidance:Record<string,string>={
+   mirror:"已确认限制中的禁止、仅允许、须另行授权是硬边界，优先于本轮提议及推断偏好。按「明确不做／允许做的下一步／仍待确认」回答。禁止事项不能作为任何后续步骤，不能假设完成其他条件就解除禁令。区分不同操作及其授权范围。输出前逐句检查建议是否与限制矛盾，不得声称已执行。",
+   future:"把用户原话与助手建议分开。回忆时仅依据该身份下的用户原话，绝不把建议中的数字当作用户事实。只回答所问，不主动列举未提及的信息；缺少相关记录时说明未知；未来情景仅是假设。",
+   builder:"首轮只提独立方案，不得假想反方立场。质询轮引用风险顾问一条真实异议并说明具体修改。建议的样本量和期限不是已发生事实。",
+   critic:"首轮独立找风险，不代替另一方发言。质询轮只回应执行顾问的真实方案，提出可验证替代。",
+   judge:"先核对双方真实主张，若方向相同就明确共识，不强造对立。只列有出处的分歧，标明各角色，区分建议与已知事实。决策阈值不得超过样本量。",
+  }
+  const res=await send<{answer:string;model:string}>("cocreate/studio",{role,goal:guidance[role]?guidance[role]+"\n用户本轮问题："+q:q,model:chosenModels.value[role]||"",evidence:evidence.slice(-12000)})
   return i===2?"模型："+res.model+"\n"+res.answer:res.answer
  }
  const add=(label:string,answer:string,branches?:Branch[])=>state.value.turns.push({kind:tabs[i],who:label,question:q,answer,branches,at:new Date().toLocaleString()})
@@ -92,19 +102,28 @@ async function run(){
   add("推演 "+(history.value.length+1),res.reply,res.draft.routes)
  }else if(i===1){
   if(!who)throw Error("请填写身份")
-  const context=history.value.slice(-6).map(t=>t.question+"："+t.answer).join("\n")
+  const context=history.value.slice(-6).map(t=>JSON.stringify({用户原话:t.question,助手建议:t.answer.slice(0,900)})).join("\n")
   add(who,await call("future",context+"\n身份："+who))
  }else if(i===2){
-  status.value="两位顾问独立分析中"
-  const [a,b]=await Promise.all([call("builder"),call("critic")])
+  const parts=pendingCouncil.value
+  const steps=[
+   ()=>call("builder"),()=>call("critic"),
+   ()=>call("builder","原意见："+parts[0]+"\n风险顾问意见："+parts[1]),
+   ()=>call("critic","原意见："+parts[1]+"\n执行顾问意见："+parts[0]),
+   ()=>call("judge",JSON.stringify({执行顾问:parts[0],风险顾问:parts[1],执行顾问回应:parts[2],风险顾问回应:parts[3]})),
+  ]
+  while(parts.length<steps.length){
+   const index=parts.length
+   status.value=["执行顾问独立分析","风险顾问独立分析","执行顾问回应","风险顾问回应","主持人汇总"][index]+" · "+(index+1)+"/5"
+   try{parts.push(await steps[index]())}
+   catch(error){throw Error(messageOf(error)+"。本页已保留 "+index+"/5 步，可重试未完成步骤。")}
+  }
+  const [a,b,c,d,verdict]=parts
+  pendingCouncil.value=[]
   add("执行顾问",a);add("风险顾问",b)
-  status.value="交叉质询中"
-  const [c,d]=await Promise.all([call("builder","原意见："+a+"\n反方："+b),call("critic","原意见："+b+"\n方案："+a)])
-  add("执行顾问回应",c);add("风险顾问回应",d)
-  status.value="汇总分歧"
-  add("主持人",await call("judge",[a,b,c,d].join("\n")))
+  add("执行顾问回应",c);add("风险顾问回应",d);add("主持人",verdict)
  }else if(i===4)add("实验分析",await call("review"))
- else add("分身建议",await call("mirror",[state.value.preferences,...(state.value.rules||[])].join("\n")))
+ else add("分身建议",await call("mirror",JSON.stringify({已确认限制:state.value.preferences,已确认的历史偏好:state.value.rules||[]})))
  status.value="已生成，保存档案后可跨设备恢复"
 }
 const visible=ref(30),feedNotice=ref("")
@@ -113,6 +132,24 @@ const matches=computed(()=>{
  const keys=[...new Set(state.value.keywords.toLowerCase().split(/[，,、\s]+/).filter(Boolean))]
  return items.value.map(x=>({...x,hits:keys.filter(k=>(x.title+x.body).toLowerCase().includes(k))})).filter(x=>!keys.length||x.hits.length||state.value.tracked.includes(x.id)).sort((a,b)=>Number(state.value.tracked.includes(b.id))-Number(state.value.tracked.includes(a.id))||b.hits.length-a.hits.length)
 })
+const analysis=ref<{key:string;answer:string;model:string}|null>(null)
+function itemKey(x:typeof items.value[number]){
+ return JSON.stringify([mode.value,state.value.keywords,x.id,x.title,x.body,x.updated])
+}
+async function analyze(x?:typeof items.value[number]){
+ const radar=mode.value===3
+ const key=x?itemKey(x):input.value
+ const goal=radar
+  ?"判断这个岗位是否值得进一步核验。只引用岗位名称、地点或原文里出现的信息，逐项说明与用户兴趣的交集、缺失条件和下一步。兴趣不是资历。没有完整JD时明确说信息不足，不推断薪资、任职要求、录用概率或远程资格。"
+  :x?"根据所选社区条目给出一条有原文依据的协作建议，列出要澄清的问题和验收方法。不得编造作者、信誉、报酬或承诺。"
+  :"把用户实际困难整理为可发布的求助草稿：标题、已知事实、复现步骤、期望结果、验收标准、待补信息。只用用户原话中的事实，未知写待确认，不含联系方式和凭据，不虚构订单或解决者。不要发布。"
+ const evidence=x?JSON.stringify({兴趣:state.value.keywords.slice(0,500),标题:x.title.slice(0,300),材料:x.body.slice(0,5000)}):input.value.trim()
+ analysis.value=null
+ const result=await send<{answer:string;model:string}>("cocreate/studio",{role:radar?"review":"builder",goal,evidence})
+ analysis.value={key,answer:result.answer,model:result.model}
+ status.value="已分析，未发布、未投递"
+}
+watch([mode,input,()=>state.value.keywords],()=>{analysis.value=null})
 async function scan(){
  if(mode.value===3){
   const leads=await request<{id:string;data:{company:string;title:string;jd_text?:string}}[]>("jobs/leads")
@@ -125,6 +162,7 @@ async function scan(){
    request<{items:{id:string;title:string;summary:string}[]}>("community/help-requests"),
    request<{items:{id:string;title:string;excerpt?:string;score:number}[]}>("community/topics")
   ])
+  feedNotice.value="公开求助 "+r.items.length+" 条 · 本页技巧 "+tips.items.length+" 条"
   items.value=r.items.map(x=>({id:x.id,title:x.title,body:x.summary}))
   items.value.push(...tips.items.map(x=>({id:x.id,title:x.title,body:x.excerpt||"",score:x.score,topic:true})))
  }
@@ -189,22 +227,30 @@ defineExpose({review:(text:string)=>job(()=>review(text))})
 <fieldset v-if="loaded" :disabled="busy">
 <nav><button v-for="(t,i) in tabs" :key="t" :aria-pressed="mode===i" @click="mode=i">{{t}}</button></nav>
 <template v-if="mode===3||mode===5">
+<template v-if="mode===5">
+<label>需要帮助的真实问题<textarea v-model="input" maxlength="800" placeholder="写下遇到的问题和期望结果，请先删除隐私信息"/></label>
+<button :disabled="!input.trim()" @click="job(()=>analyze())">AI 整理求助草稿</button> 只发送上面的问题，不自动发布。
+<article v-if="analysis?.key===input"><strong>求助草稿 · {{analysis.model}}</strong><p>{{analysis.answer}}</p></article>
+</template>
 <label>技能或兴趣，空格分隔<input v-model="state.keywords"></label>
 <label v-if="mode===3"><input type="checkbox" v-model="state.watchJobs">进入雷达时自动扫描站内及公开岗位</label>
 <button @click="job(watchFeed)">扫描{{mode===3?'站内及公开岗位':'社区求助'}} · 本页每五分钟刷新</button>
 <button @click="stop">停止刷新</button>
 <p v-if="mode===5"><a target="_blank" rel="noopener" href="/static/vue/community.html#/help-requests/new">发布求助</a> · <a target="_blank" rel="noopener" href="/static/vue/community.html#/my-participation">协作与交付</a></p>
 <p v-if="feedNotice">{{feedNotice}} · 共匹配 {{matches.length}} 项（含跟踪）</p>
+<small v-if="matches.length">点击 AI 分析会发送兴趣、所选标题和最多 5000 字材料。请先核对内容。</small>
 <article v-for="x in matches.slice(0,visible)" :key="x.id"><a v-if="x.url" :href="x.url" target="_blank" rel="noopener noreferrer">{{x.title}} ↗</a><b v-else>{{x.title}}</b><small v-if="x.url"> {{x.body}} · {{x.updated}}</small> · 匹配 {{x.hits.join("、")||"—"}}
 <label><input v-model="state.tracked" type="checkbox" :value="x.id">跟踪</label>
 <a v-if="x.topic" target="_blank" rel="noopener" :href="'/static/vue/community.html#/topic/'+encodeURIComponent(x.id)">查看经验 · 内容审核分 {{x.score}} / 100</a>
 <a v-else-if="mode===5" target="_blank" rel="noopener" :href="'/static/vue/community.html#/help-requests/'+encodeURIComponent(x.id)">参与</a>
-<details><summary>查看内容</summary>{{x.body}}</details></article>
+<details><summary>查看内容</summary>{{x.body}}</details>
+<button @click="job(()=>analyze(x))">{{mode===3?'AI 分析岗位':'AI 分析协作'}}</button>
+<p v-if="analysis && analysis.key===itemKey(x)">{{analysis.model}} · {{analysis.answer}}</p></article>
 <button v-if="matches.length>visible" @click="visible+=30">显示更多</button>
 </template>
 <template v-else>
 <div v-if="mode===2">
-<button @click="job(refreshModels)">读取当前网关模型</button> 本轮发送五次请求，交叉质询会共享双方回答。
+<button @click="job(refreshModels)">读取当前网关模型</button> 完整一轮需五次请求；交叉质询会共享双方回答。修改问题或模型将清除未完成的进度。
 <div class="tree"><label v-for="[id,title] in advisers" :key="id">{{title}}<select v-model="chosenModels[id]"><option value="">默认模型 {{defaults}}</option><option v-for="m in models" :key="m" :value="m">{{m}}</option></select></label></div>
 </div>
 <label v-if="mode===1">未来身份<input v-model.trim="identity" list="profiles"><datalist id="profiles"><option v-for="n in profiles" :key="n">{{n}}</option></datalist></label>
@@ -216,7 +262,7 @@ defineExpose({review:(text:string)=>job(()=>review(text))})
 </section>
 <label v-if="mode===6">已确认的偏好与限制<textarea v-model="state.preferences" maxlength="4000"/></label>
 <label>{{mode===0?'目标或变化的条件':mode===4?'实测记录和通过标准':'问题'}}<textarea v-model="input" maxlength="800"/></label>
-<button class="primary" :disabled="!input.trim()" @click="job(run)">{{['推演三种路线','继续对话','开始独立分析与辩论','','分析与调整','','模拟我的选择'][mode]}}</button>
+<button class="primary" :disabled="!input.trim()" @click="job(run)">{{['推演三种路线','继续对话',pendingCouncil.length?'继续智囊团（已完成 '+pendingCouncil.length+'/5）':'开始独立分析与辩论','','分析与调整','','模拟我的选择'][mode]}}</button>
 <button v-if="latest&&(mode===4||mode===6)" @click="job(plan)">授权写入规划</button>
 <template v-if="mode===6&&latest">
 <button @click="job(prepare)">选择已有工作流</button>
