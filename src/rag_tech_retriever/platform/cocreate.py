@@ -88,6 +88,9 @@ class Limits:
     max_wishes: int = 30
 
 
+DEFAULT_LIMITS = Limits()
+
+
 def _text(value: object, limit: int) -> str:
     """把模型/客户端给出的标量收敛成定长文本；对象与布尔值一律视为空。"""
     if value is None or isinstance(value, bool):
@@ -299,7 +302,7 @@ def normalize_draft(
     raw: object,
     fallback: dict | None = None,
     *,
-    limits: Limits = Limits(),
+    limits: Limits = DEFAULT_LIMITS,
 ) -> dict:
     """把任意来源的草稿归一化成该模板的规范结构。
 
@@ -339,7 +342,7 @@ def merge_locked(
     incoming: dict,
     locked: list[str],
     *,
-    limits: Limits = Limits(),
+    limits: Limits = DEFAULT_LIMITS,
 ) -> dict:
     """用客户端当前草稿覆盖锁定字段，确保 AI 不覆盖用户手改内容。"""
     base = normalize_draft(template, incoming, None, limits=limits)
@@ -412,7 +415,7 @@ def extract_turn(content: object) -> dict:
     return {"reply": reply.strip()[:REPLY_LIMIT], "suggestions": suggestions, "draft": draft}
 
 
-def clean_messages(messages: object, *, limits: Limits = Limits()) -> list[dict]:
+def clean_messages(messages: object, *, limits: Limits = DEFAULT_LIMITS) -> list[dict]:
     """校验对话历史：只允许 user/assistant、非空内容，且最后一条必须是用户消息。"""
     if not isinstance(messages, list) or not messages:
         raise CocreateInputError("对话消息不能为空")
@@ -471,7 +474,7 @@ def cocreate_turn(
     incoming: object,
     locked: object,
     *,
-    limits: Limits = Limits(),
+    limits: Limits = DEFAULT_LIMITS,
     today: str = "",
 ) -> dict:
     """调用模型更新草稿并返回归一化结果；不读写数据库。
@@ -551,7 +554,7 @@ def cocreate_turn(
     }
 
 
-def plan_payload(draft: object, *, limits: Limits = Limits()) -> dict:
+def plan_payload(draft: object, *, limits: Limits = DEFAULT_LIMITS) -> dict:
     """把归一化的规划草稿转成 validate_plan 可接受的规划文档（尚未校验）。
 
     所有任务放进同一个阶段「行动步骤」；节点类型跟随规划类型，避免主线规划
@@ -588,7 +591,7 @@ def plan_payload_from_parallel(
     draft: object,
     selection: object,
     *,
-    limits: Limits = Limits(),
+    limits: Limits = DEFAULT_LIMITS,
 ) -> dict:
     """把用户选中的一条或多条路线合成既有规划文档。
 

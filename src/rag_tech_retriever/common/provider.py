@@ -80,3 +80,24 @@ def post_chat(config: dict, body: dict, timeout: int, max_chars: int,
         raise ProviderError("模型服务返回错误，本次没有自动重试", status=exc.code) from exc
     except (OSError, http.client.HTTPException, ValueError, TypeError) as exc:
         raise ProviderError("模型未成功返回有效响应，本次没有自动重试") from exc
+
+def available_models(config: dict, timeout: int = 8) -> list[str]:
+    """Return only bounded model identifiers from the configured, non-redirecting gateway."""
+    base = validate_provider_url(config.get("base_url", ""))
+    if not config.get("api_key"):
+        raise ProviderError("请先配置模型连接")
+    req = urllib.request.Request(base + "/models", headers={"Authorization": "Bearer " + config["api_key"]})
+    try:
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=timeout) as response:
+            raw = response.read(MAX_PROVIDER_RESPONSE_BYTES + 1)
+        if len(raw) > MAX_PROVIDER_RESPONSE_BYTES:
+            raise ValueError
+        rows = json.loads(raw)
+        if not isinstance(rows, dict) or not isinstance(rows.get("data"), list):
+            raise TypeError
+        names = {r["id"] for r in rows["data"] if isinstance(r, dict)
+                 and isinstance(r.get("id"), str) and 0 < len(r["id"]) <= 160
+                 and r["id"].isprintable() and r["id"].strip()}
+        return sorted(names)[:500]
+    except (OSError, http.client.HTTPException, ValueError, TypeError) as exc:
+        raise ProviderError("当前连接无法列出模型，仍可使用默认配置") from exc

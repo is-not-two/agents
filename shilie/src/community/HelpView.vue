@@ -6,7 +6,7 @@ import {useCommunity} from "./store";
 import PlainText from "./PlainText.vue";
 
 type RequestItem={id:string;title:string;summary:string;private_context?:string;active_case_id?:string;category:string;service_kind:string;state:string;visibility:string;version:number;created_at:string;viewer_is_author:boolean};
-type Application={id:string;approach:string;estimate:string;state:string;version:number;applicant_name:string;viewer_is_applicant:boolean;created_at:string};
+type Application={reputation?:number|null;accepted_cases?:number;distinct_requests?:number;id:string;approach:string;estimate:string;state:string;version:number;applicant_name:string;viewer_is_applicant:boolean;created_at:string};
 type Agreement={id:string;deliverables:string;acceptance_criteria:string;excluded_scope:string;deadline_at:string|null;max_revisions:number};
 type Participation={id:string;title:string;state:string;visibility?:string;version:number;viewer_role?:string;created_at:string};
 type Attempt={path:string;method:string;payload:Record<string,unknown>;destination:"request"|"case"|"reload"};
@@ -133,7 +133,7 @@ watch(()=>session.logoutEpoch,()=>{clearForms();void load()});
     <template v-if="session.status==='member'&&item.state==='open'&&item.visibility==='public'">
      <section v-if="item.viewer_is_author" class="section-rule"><h2>申请帮助的人</h2><p class="muted">先选人、明确结果，再开始协作；不是让所有人先完成再比稿。</p>
       <p v-if="!applications.length" class="muted">暂时没有申请。</p>
-      <article v-for="a in applications" :key="a.id" class="applicant-row"><h3>{{a.applicant_name}} <small>{{label(a.state)}}</small></h3><PlainText :text="a.approach" /><p class="muted">{{a.estimate}}</p><button v-if="a.state==='active'" type="button" class="quiet" :disabled="frozen" @click="selectedId=a.id;changed()">{{selectedId===a.id?'已选中，请填写下方约定':'选择并填写约定'}}</button></article>
+      <article v-for="a in applications" :key="a.id" class="applicant-row"><h3>{{a.applicant_name}} <span v-if="!a.viewer_is_applicant" :style="{color:a.reputation==null?'#756b71':a.reputation>=80?'#186246':'#955009',float:'right',fontSize:'16px'}" title="其他有效用户验收通过，每位只计一次。3 位得 60 分，每增加一位加 5 分，上限 100。不是成功率。">{{a.reputation==null?'履约样本不足':'跨用户履约 '+a.reputation+'/100'}}</span> <small>{{label(a.state)}}</small></h3><p v-if="a.distinct_requests!=null" class="muted">{{a.distinct_requests ? "与你已结束的求助 "+a.distinct_requests+" 项，其中验收通过 "+a.accepted_cases+" 项（取消不等于差评）" : "首次合作 · 暂无双方履约记录"}}</p><PlainText :text="a.approach" /><p class="muted">{{a.estimate}}</p><button v-if="a.state==='active'" type="button" class="quiet" :disabled="frozen" @click="selectedId=a.id;changed()">{{selectedId===a.id?'已选中，请填写下方约定':'选择并填写约定'}}</button></article>
       <button v-if="applicationNext" type="button" class="quiet" :disabled="loading||frozen" @click="more('applications')">更多申请</button>
       <form v-if="selectedId" class="editor agreement-editor" @submit.prevent="select"><fieldset :disabled="frozen" @input="changed" @change="changed"><h2>这次约定解决什么</h2>
        <label for="agreement-deliverables">交付内容<textarea id="agreement-deliverables" v-model="agreement.deliverables" required maxlength="4000" rows="3"></textarea></label>

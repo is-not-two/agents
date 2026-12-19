@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """QA 资产归档：把被 .gitignore 忽略、只存在于本机的测试与验收脚本打成可恢复的 tar.gz。
 
 背景：仓库 .gitignore 忽略了 /tests/，而 tests/ 有 139 个测试文件；output/ 下的验收脚本

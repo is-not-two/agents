@@ -284,7 +284,13 @@ def create_router(transaction: Callable, *, same_origin: Callable, session_key: 
     @router.get("/help-requests/{target}/applications")
     def applications(target: UUID,request: Request,response: Response,before: str | None=Query(default=None,max_length=256)) -> dict:
         kind="help-applications:"+str(target);pos=cursor(before,kind)
-        rows=query("SELECT * FROM community.help_applications_page(%s,%s,%s,%s)",(session_key(request),str(target),pos[0] if pos else None,pos[1] if pos else None),many=True)
+        rows=query(
+            "SELECT a.*,h.accepted_cases,h.distinct_requests,r.reputation FROM community.help_applications_page(%s,%s,%s,%s) a "
+            "LEFT JOIN LATERAL community.help_pair_history(%s,a.id) h ON true "
+            "LEFT JOIN LATERAL community.helper_reputation(%s,a.id) r ON true",
+            (session_key(request),str(target),pos[0] if pos else None,pos[1] if pos else None,session_key(request),session_key(request)),
+            many=True,
+        )
         response.headers["Cache-Control"]="no-store"
         return page_result(rows,20,kind)
 

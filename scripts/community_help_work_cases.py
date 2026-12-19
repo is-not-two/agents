@@ -30,7 +30,7 @@ def run_work_cases(client,tokens,moderator_token,admin,transaction,guard_sql=Non
         return response.json()
 
     with client(tokens[0]) as author,client(tokens[1]) as helper,client(moderator_token) as support,client(approver_token) as approver,client() as guest:
-        def seed(*,confirm=True,revisions=2):
+        def seed(*,confirm=True,revisions=2,author=author):
             draft=post(author,"help-requests",key(mode="free",title="临时协作验收夹具",summary="排查脱敏通知分页，仅本次测试。",private_context="PRIVATE_WORK_CONTEXT",category="文档处理",service_kind="guidance"),201)
             h="help-requests/"+draft["id"]
             post(author,h+"/publish",key(expected_version=1,public_confirmed=True))
@@ -44,7 +44,7 @@ def run_work_cases(client,tokens,moderator_token,admin,transaction,guard_sql=Non
 
         def current(c,path):return get(c,path)["item"]
 
-        _waiting,waiting_path,_=seed(confirm=False)
+        _waiting,waiting_path,history_request=seed(confirm=False)
         post(helper,waiting_path+"/messages",key(expected_version=1,body="未确认不能交接私有内容"),409)
         case,path,h=seed()
         author_id=get(author,"session")["member"]["member_id"]
@@ -80,6 +80,29 @@ def run_work_cases(client,tokens,moderator_token,admin,transaction,guard_sql=Non
         accepted_payload=key(expected_version=8,delivery_id=third["delivery_id"],agreement_id=case["agreement_id"],verified=True)
         accepted=post(author,path+"/acceptance",accepted_payload)
         assert accepted["version"]==9 and accepted["state"]=="accepted"
+        history_path=history_request+"/applications"
+        proof=get(author,history_path)["items"][0]
+        assert proof["distinct_requests"]>=proof["accepted_cases"]>=1
+        assert get(helper,history_path)["items"][0]["accepted_cases"] is None
+        assert proof["reputation"] is None
+        for index in range(3):
+            actor=str(uuid4())
+            token=secrets.token_urlsafe(32)
+            admin("INSERT INTO community.members(id,subject,display_name,role) VALUES(%s,%s,%s,'member')",
+                  (actor,"rep-probe:"+actor,"Independent requester"))
+            admin("INSERT INTO community.sessions(token_digest,member_id,expires_at) VALUES(%s,%s,now()+interval '5 minutes')",
+                  (hashlib.sha256(token.encode()).digest(),actor))
+            with client(token) as requester:
+                for _ in range(2 if index==0 else 1):
+                    rep_case,rep_path,_request=seed(author=requester)
+                    terms=rep_case["agreement_id"]
+                    delivered=post(helper,rep_path+"/deliveries",key(expected_version=2,agreement_id=terms,
+                                   body="已逐页核对并整理清单",file_ids=[]),201)
+                    post(requester,rep_path+"/acceptance",key(expected_version=3,
+                         delivery_id=delivered["delivery_id"],agreement_id=terms,verified=True))
+            assert get(author,history_path)["items"][0]["reputation"]==(60 if index==2 else None)
+        assert get(helper,history_path)["items"][0]["reputation"] is None
+        print("reputation distinct counterparties, privacy and threshold passed",flush=True)
         assert post(author,path+"/acceptance",accepted_payload)["replayed"]
         assert get(author,h)["item"]["state"]=="completed"
         history=get(helper,path+"/deliveries")["items"]

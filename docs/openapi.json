@@ -2719,6 +2719,48 @@
         "title": "StageInput",
         "type": "object"
       },
+      "StudioInput": {
+        "description": "限定只读推理角色；没有工具或写入权限。",
+        "properties": {
+          "evidence": {
+            "default": "",
+            "maxLength": 12000,
+            "title": "Evidence",
+            "type": "string"
+          },
+          "goal": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Goal",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Model",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "future",
+              "builder",
+              "critic",
+              "judge",
+              "mirror",
+              "review",
+              "learn"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "goal"
+        ],
+        "title": "StudioInput",
+        "type": "object"
+      },
       "Submission": {
         "properties": {
           "body": {
@@ -4921,6 +4963,27 @@
         "summary": "Chat"
       }
     },
+    "/api/cocreate/opportunities": {
+      "get": {
+        "description": "只读外部岗位；私有偏好在浏览器匹配。",
+        "operationId": "radar_api_cocreate_opportunities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Radar Api Cocreate Opportunities Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Radar"
+      }
+    },
     "/api/cocreate/parallel/plans": {
       "post": {
         "description": "把选中的人生路线保存为既有规划；每条路线/混搭任务成为一个阶段。",
@@ -4997,6 +5060,70 @@
           }
         },
         "summary": "Commit Plan"
+      }
+    },
+    "/api/cocreate/studio": {
+      "post": {
+        "description": "单次独立推理，历史与辩论证据由调用方显式传入。",
+        "operationId": "studio_api_cocreate_studio_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudioInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Studio Api Cocreate Studio Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Studio"
+      }
+    },
+    "/api/cocreate/studio/models": {
+      "get": {
+        "description": "仅列举当前工作区已配置的模型连接。",
+        "operationId": "studio_models_api_cocreate_studio_models_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Studio Models Api Cocreate Studio Models Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Studio Models"
       }
     },
     "/api/cocreate/turn": {

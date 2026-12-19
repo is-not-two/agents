@@ -8,6 +8,10 @@ import { isDemo, messageOf, request, send } from "@/api";
 
 /* ───────────── 类型与常量 ───────────── */
 
+import DiscoveryStudio from "./DiscoveryStudio.vue";
+import ExploreLab from "./ExploreLab.vue";
+const lab=ref<InstanceType<typeof ExploreLab>>()
+const studio=ref<InstanceType<typeof DiscoveryStudio>>()
 type TemplateKey = "plan" | "wishes" | "parallel";
 type Priority = "p0" | "p1" | "p2" | "p3";
 const PRIORITIES: Priority[] = ["p0", "p1", "p2", "p3"];
@@ -858,6 +862,8 @@ onBeforeRouteLeave(() => {
         </div>
       </div>
 
+      <DiscoveryStudio @experiment="active === 'wishes' ? switchTemplate('plan') : undefined; nextTick(()=>lab?.fromStudio($event))" ref="studio" v-if="!isDemo" />
+      <ExploreLab ref="lab" @review="studio?.review($event)" :route-goal="active !== 'parallel' ? '' : [parallel.draft.topic, routeMode === 'custom' ? '我的混搭' : selectedRoute?.name, ...(routeMode === 'custom' ? mixTasks : selectedRoute?.tasks ?? []).map(t => t.title)].filter(Boolean).join(' · ')" v-if="active !== 'wishes'" :key="active" :busy="anyBusy" :saved="!!cur.saved" :text="inputText" @insert="inputText = $event; composerEl?.focus()" />
       <div class="co-stage">
         <!-- 对话 -->
         <section class="co-dialogue" aria-label="与 AI 对话">

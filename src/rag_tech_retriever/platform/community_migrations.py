@@ -36,6 +36,8 @@ MIGRATIONS = (
     "community_content_policy.sql",
     "community_support_queue_metadata.sql",
     "community_admin_console.sql",
+    "community_help_history.sql",
+    "community_reputation.sql",
 )
 
 
