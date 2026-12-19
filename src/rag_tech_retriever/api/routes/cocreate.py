@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
@@ -179,16 +180,28 @@ def create_router(context: WorkspaceContext) -> APIRouter:
                 payload.role not in {"builder", "critic", "judge"} or model not in available_models(cfg)
             ):
                 raise HTTPException(422, "该角色不可使用所选模型，请刷新列表")
+            # Cross-examination and synthesis share the longer multi-branch budget.
+            synthesis = payload.role in {"builder", "critic", "judge"} and bool(payload.evidence.strip())
             response = cocreate.post_chat(
                 cfg, {"model": model, "messages": messages,
-                      "max_tokens": limits.max_tokens, "stream": False},
+                      "max_tokens": limits.parallel_max_tokens if synthesis else limits.max_tokens,
+                      "stream": False},
                 limits.timeout, cocreate.DEFAULT_CONTEXT_CHARS,
             )
-            answer = response["choices"][0]["message"]["content"]
+            choice = response["choices"][0]
+            if not isinstance(choice, dict):
+                raise TypeError()
+            if choice.get("finish_reason") in {"length", "content_filter"}:
+                raise HTTPException(503, "模型未返回完整回答，请重试或调整模型")
+            answer = choice["message"]["content"]
             if not isinstance(answer, str) or not answer.strip():
                 raise ValueError()
         except (cocreate.ProviderError, IndexError, KeyError, TypeError, ValueError) as exc:
             raise HTTPException(503, "模型暂时不可用，请稍后重试") from exc
-        return {"role": payload.role, "answer": answer.strip(), "model": model}
+        # Preserve the requested alias separately; never infer provider identity from it.
+        reported = response.get("model")
+        if not isinstance(reported, str) or not re.fullmatch(r"[A-Za-z0-9_.:/+@-]{1,160}", reported):
+            reported = ""
+        return {"role": payload.role, "answer": answer.strip(), "model": model, "reported_model": reported}
 
     return router

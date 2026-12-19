@@ -87,10 +87,12 @@ async function run(){
    future:"把用户原话与助手建议分开。回忆时仅依据该身份下的用户原话，绝不把建议中的数字当作用户事实。只回答所问，不主动列举未提及的信息；缺少相关记录时说明未知；未来情景仅是假设。",
    builder:"首轮只提独立方案，不得假想反方立场。质询轮引用风险顾问一条真实异议并说明具体修改。建议的样本量和期限不是已发生事实。",
    critic:"首轮独立找风险，不代替另一方发言。质询轮只回应执行顾问的真实方案，提出可验证替代。",
-   judge:"先核对双方真实主张，若方向相同就明确共识，不强造对立。只列有出处的分歧，标明各角色，区分建议与已知事实。决策阈值不得超过样本量。",
+   judge:"先核对双方真实主张，若方向相同就明确共识，不强造对立。只列有出处的分歧，标明各角色，区分建议与已知事实。决策阈值不得超过样本量。若使用比例，明确分子、分母、统计对象和观察期；分母为零时注明样本不足。禁止拿访问人数换算发起人或已确认协议的转化率，不同口径不得混算。",
   }
-  const res=await send<{answer:string;model:string}>("cocreate/studio",{role,goal:guidance[role]?guidance[role]+"\n用户本轮问题："+q:q,model:chosenModels.value[role]||"",evidence:evidence.slice(-12000)})
-  return i===2?"模型："+res.model+"\n"+res.answer:res.answer
+  const res=await send<{answer:string;model:string;reported_model?:string}>("cocreate/studio",{role,goal:guidance[role]?guidance[role]+"\n"+(i===2?"只用简洁纯文本，不用表格。建议阈值不是事实；使用比例需写明分子、分母和样本不足时的处理。\n":"")+"用户本轮问题："+q:q,model:chosenModels.value[role]||"",evidence:evidence.slice(-12000)})
+  if(i!==2)return res.answer
+  const reported=res.reported_model||"未提供"
+  return "请求模型："+res.model+" · 网关回报："+reported+"\n"+res.answer
  }
  const add=(label:string,answer:string,branches?:Branch[])=>state.value.turns.push({kind:tabs[i],who:label,question:q,answer,branches,at:new Date().toLocaleString()})
  if(i===0){
