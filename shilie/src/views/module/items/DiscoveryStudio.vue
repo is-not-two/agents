@@ -7,7 +7,13 @@ type Turn={correction?:string;kind:string;who:string;question:string;answer:stri
 type Data={turns:Turn[];preferences:string;keywords:string;tracked:string[];watchJobs?:boolean;rules?:string[]}
 type Row={id:string;version:number;data:{source:string;content:string;title:string}}
 const tabs=["人生模拟器","未来的我","个人智囊团","机会雷达","实验复盘","经验互助","数字分身"]
-const mode=ref(0),identity=ref("五年后的我"),input=ref(""),status=ref(""),busy=ref(false)
+const mode=ref(0),identity=ref("五年后的我"),status=ref(""),busy=ref(false)
+// 仅保存在当前组件内，切换功能不丢失或串用未提交的问题。
+const drafts=ref<Record<number,string>>({})
+const input=computed({
+ get:()=>drafts.value[mode.value] ?? "",
+ set:(value:string)=>{drafts.value[mode.value]=value}
+})
 const state=ref<Data>({turns:[],preferences:"",keywords:"",tracked:[]})
 const source="时列·探索档案/v1"
 const doc=ref<Row>(),loaded=ref(false),dirty=ref(false)
@@ -127,7 +133,7 @@ async function scan(){
 let timer:ReturnType<typeof setInterval>|undefined
 function stop(){clearInterval(timer);timer=undefined}
 onUnmounted(stop)
-watch(mode,()=>{visible.value=30;feedNotice.value="";items.value=[];input.value="";status.value="";stop()
+watch(mode,()=>{visible.value=30;feedNotice.value="";items.value=[];status.value="";stop()
  if(mode.value===3&&state.value.watchJobs)void job(watchFeed)
 })
 function watchFeed(){
