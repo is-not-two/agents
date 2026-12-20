@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import {ref,computed} from "vue"
+import {ref,computed,watch} from "vue"
 import {request,send,isDemo,messageOf} from "@/api"
-const props=defineProps<{routeGoal?:string;busy:boolean; saved:boolean; text:string}>()
-const emit=defineEmits<{review:[value:string];insert:[value:string]}>()
+const props=defineProps<{personal?:boolean;records?:string;routeGoal?:string;busy:boolean; saved:boolean; text:string}>()
+const emit=defineEmits<{records:[value:string];review:[value:string];insert:[value:string]}>()
 const modes=[
 ["人生实验室","设计一次低成本可逆实验，列出假设、成本上限、期限、可观测指标、通过和停止阈值。把收集证据和复盘分别排成任务。"],
 ["实验复盘","对照原阈值和实测结果，区分证据与猜测，判断继续、调整或停止；证据不足时不要下结论。更新下一轮任务。"],
@@ -21,19 +21,21 @@ const metric=ref(""), target=ref(""), lower=ref(false), due=ref(""), observed=re
 let snapshot:string|null=null
 function load(){
  try{
-  snapshot=localStorage.getItem(key)
+  snapshot=props.personal?props.records??"[]":localStorage.getItem(key)
   const rows=JSON.parse(snapshot??"[]")
   if(!Array.isArray(rows)||rows.some(t=>typeof t?.goal!=="string"||typeof t.metric!=="string"||!Number.isFinite(t.target)||!Array.isArray(t.logs)||t.logs.some((l:Trial["logs"][number])=>!Number.isFinite(l?.value)))) throw Error()
   trials.value=rows
  }catch{error.value="无法读取本机记录，已停止写入。"}
 }
 load()
+watch(()=>props.records,()=>{if(props.personal&&props.records!==snapshot){selected.value=undefined;load()}})
 function commit(rows:Trial[]){
  if(error.value)return
  try{
-  if(localStorage.getItem(key)!==snapshot){error.value="记录已在其他页面更改，请刷新后再试。";return}
+  if(!props.personal&&localStorage.getItem(key)!==snapshot){error.value="记录已在其他页面更改，请刷新后再试。";return}
   const next=JSON.stringify(rows)
-  localStorage.setItem(key,next)
+  if(props.personal)emit("records",next)
+  else localStorage.setItem(key,next)
   snapshot=next
   trials.value=rows
   return true
@@ -137,24 +139,25 @@ function fromStudio(text:string){
 defineExpose({fromStudio})
 </script>
 <template>
-<details ref="box" class="lab">
+<details ref="box" class="lab" :open="personal">
 <summary>探索与实验 · {{modes[mode][0]}}</summary>
 <p>共创引导，仅使用你提供的信息。填写后可编辑，再由你发送。</p>
-<label>选择方式<select v-model="mode"><option v-for="(m,i) in modes" :key="m[0]" :value="i">{{m[0]}}</option></select></label>
-<button v-if="routeGoal && mode===0" type="button" @click="goal=[goal,routeGoal].filter(Boolean).join('\n')">带入当前人生路线</button>
+<label>选择方式<select v-model="mode"><option v-for="(m,i) in (personal?modes.slice(0,2):modes)" :key="m[0]" :value="i">{{m[0]}}</option></select></label>
+<button v-if="routeGoal && mode===0" type="button" @click="goal=[goal,routeGoal].filter(Boolean).join('\n')">带入当前目标</button>
 <label>目标与限制<textarea v-model="goal" placeholder="想验证什么？能投入多少时间和预算？"/></label>
 <label v-if="mode<2">原标准与实测结果<textarea v-model="result" placeholder="复盘时填写原阈值、观察周期和实际数据"/></label>
 <fieldset v-if="mode<2" :disabled="uploading">
 <p role="status">{{notice}}</p>
-<p>本机记录不会自动上传。保存报告后，在另一设备点击下方按钮读取。共用浏览器可见本机记录。</p>
-<button v-if="!isDemo" type="button" @click="pull">从知识库同步实验</button>
+<p v-if="personal">实验及观察保存在你的成员档案，不使用浏览器本机记录。</p>
+<p v-else>本机记录不会自动上传。保存报告后，在另一设备点击下方按钮读取。共用浏览器可见本机记录。</p>
+<button v-if="!isDemo&&!personal" type="button" @click="pull">从知识库同步实验</button>
 <p role="alert" v-if="error">{{error}}</p>
 <div v-if="mode===0" class="criteria">
 <label>指标及单位<input v-model="metric" placeholder="如：付费意向人数"/></label>
 <label>通过条件<select v-model="lower"><option :value="false">至少 ≥</option><option :value="true">至多 ≤</option></select></label>
 <label>目标值<input v-model="target" inputmode="decimal"/></label>
 <label>截止日期<input type="date" v-model="due"/></label>
-<button type="button" :disabled="!!error||!goal.trim()||!metric.trim()||!numeric(target)||!due" @click="create">保存为本机实验</button>
+<button type="button" :disabled="!!error||!goal.trim()||!metric.trim()||!numeric(target)||!due" @click="create">{{personal?"保存到个人实验簿":"保存为本机实验"}}</button>
 </div>
 <article v-for="(t,index) in trials" :key="index">
 <strong>{{t.goal}}</strong> · {{standard(t)}} · 已记录 {{t.logs.length}} 次
@@ -163,8 +166,8 @@ defineExpose({fromStudio})
 <path :d="'M0 '+trend(t).line+' h300'" stroke="#ab6439" stroke-dasharray="5 4"/>
 <polyline :points="trend(t).points" stroke="#306a5d" stroke-width="2" fill="none"/>
 </svg><figcaption>最近 {{Math.min(12,t.logs.length)}} 次观察 · 虚线为目标</figcaption></figure>
-<button v-if="!isDemo" type="button" @click="archive(t)">{{t.report?"更新知识库报告":"保存到个人知识库"}}</button>
-<template v-if="t.report?.dirty">有未上传观察 <button v-if="!isDemo" type="button" @click="archive(t,true)">另存为新报告</button></template>
+<button v-if="!isDemo&&!personal" type="button" @click="archive(t)">{{t.report?"更新知识库报告":"保存到个人知识库"}}</button>
+<template v-if="t.report?.dirty">有未上传观察 <button v-if="!isDemo&&!personal" type="button" @click="archive(t,true)">另存为新报告</button></template>
 <details v-if="t.logs.length"><summary>查看历次结果</summary>
 <p v-for="(l,n) in t.logs" :key="n">{{l.at}} · {{l.value}} · {{(t.lower?l.value<=t.target:l.value>=t.target)?"达标":"未达标"}} {{l.note}}</p></details>
 <button type="button" @click="selected=t;observed=note=''">记录观察</button>

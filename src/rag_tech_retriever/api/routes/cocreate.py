@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from rag_tech_retriever.api.dependencies import WorkspaceContext
@@ -88,7 +88,7 @@ class PlanCommitOut(BaseModel):
     title: str
 
 
-def create_router(context: WorkspaceContext) -> APIRouter:
+def create_router(context: WorkspaceContext, *, member_router=None, access=None, handlers=None) -> APIRouter:
     router = APIRouter()
     prompts = ConfigLoader(context.settings.settings_path.parent / "prompts.yaml")
     config = context.config
@@ -182,9 +182,12 @@ def create_router(context: WorkspaceContext) -> APIRouter:
                 raise HTTPException(422, "该角色不可使用所选模型，请刷新列表")
             # Cross-examination and synthesis share the longer multi-branch budget.
             synthesis = payload.role in {"builder", "critic", "judge"} and bool(payload.evidence.strip())
+            budget = limits.parallel_max_tokens if synthesis else limits.max_tokens
+            if payload.role == "judge":
+                budget = int(context.config.get("web.cocreate.judge_max_tokens", 4096))
             response = cocreate.post_chat(
                 cfg, {"model": model, "messages": messages,
-                      "max_tokens": limits.parallel_max_tokens if synthesis else limits.max_tokens,
+                      "max_tokens": budget,
                       "stream": False},
                 limits.timeout, cocreate.DEFAULT_CONTEXT_CHARS,
             )
@@ -204,4 +207,38 @@ def create_router(context: WorkspaceContext) -> APIRouter:
             reported = ""
         return {"role": payload.role, "answer": answer.strip(), "model": model, "reported_model": reported}
 
+    if member_router is not None:
+        if handlers is not None:
+            handlers.append(lambda goal, evidence: studio(
+                StudioInput(role="builder", goal="按节点要求处理材料，不额外提出方案，不虚构；节点要求："+goal, evidence=evidence)
+            )["answer"])
+        # Invitees may only select explicitly budgeted providers, not the owner's entire catalog.
+        approved = frozenset(
+            name.strip() for name in context.config.env(
+                "EXPLORE_COUNCIL_MODELS", "cn:kimi-k2.5,cn:deepseek-v4.1-flash,cn:glm-5.3-flash"
+            ).split(",") if name.strip()
+        )
+
+        @member_router.post("/explore/studio")
+        def personal_studio(request: Request, payload: StudioInput):
+            if payload.model and (payload.model not in approved or payload.role not in {"builder", "critic", "judge"}):
+                raise HTTPException(422, "请重新读取并选择成员空间可用的模型")
+            access(request, "charge")
+            return studio(payload)
+
+        @member_router.post("/explore/turn")
+        def personal_turn(request: Request, payload: TurnInput):
+            access(request, "charge")
+            return turn(payload)
+
+        @member_router.get("/explore/models")
+        def personal_models(request: Request):
+            access(request)
+            catalog = studio_models()
+            return {"default": catalog["default"], "models": [m for m in catalog["models"] if m in approved]}
+
+        @member_router.get("/explore/opportunities")
+        def personal_radar(request: Request):
+            access(request)
+            return radar()
     return router

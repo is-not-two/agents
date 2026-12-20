@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { ArrowUpRight, MessagesSquare, Search, X } from "lucide-vue-next";
 import { CATEGORIES } from "@/views/category/categories.config";
 
+import {tools, slugs} from "@/explore"
 const dialog = ref<HTMLDialogElement>();
 const input = ref<HTMLInputElement>();
 const query = ref("");
@@ -14,6 +15,7 @@ const destinations = CATEGORIES.flatMap((category) => [
   { key: "cat-" + category.id, name: category.name, context: "分类", to: "/category/" + category.id },
   ...category.modules.map((module) => ({ key: module.id, name: module.name, context: category.name, to: "/module/" + module.id })),
 ]);
+tools.forEach((name,i)=>destinations.push({name,key:slugs[i],context:"成员探索空间",to:"/explore/"+slugs[i]}))
 destinations.push({ key: "community", name: "技巧交流区", context: "社区", to: location.origin + "/static/vue/community.html" });
 const results = computed(() => {
   const q = query.value.trim().toLowerCase();

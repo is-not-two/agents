@@ -53,6 +53,7 @@ function demo() { auth.enterDemo(); void router.replace(next.value); }
         <button class="primary" type="submit" :disabled="busy">{{ busy ? "登录中…" : "登录" }} <ArrowRight :size="17" /></button>
       </form>
       <button v-else class="primary" type="button" @click="demo">进入演示 <ArrowRight :size="17" /></button>
+      <RouterLink to="/explore">受邀成员 · 进入个人探索空间 →</RouterLink>
     </section>
   </section>
 </template>

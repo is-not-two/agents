@@ -103,6 +103,19 @@ window.addEventListener("beforeunload",unload);onUnmounted(()=>{active=false;gen
 watch(()=>route.fullPath,()=>{notice.value="";void load()},{immediate:true});
 watch(()=>session.memberId,(id,old)=>{if(id&&draftOwner&&draftOwner!==id){clearForms();notice.value="已切换成员，上一位成员的输入已清除。"}if(id!==old)void load()});
 watch(()=>session.logoutEpoch,()=>{clearForms();void load()});
+watch([()=>route.query.from,()=>session.memberId,creating],([nonce,member,ready],_,cleanup)=>{
+ if(!ready||!member||typeof nonce!=="string"||!/^[0-9a-f-]{36}$/.test(nonce)||dirty.value)return
+ const channel=new BroadcastChannel("help-"+nonce)
+ cleanup(()=>channel.close())
+ channel.onmessage=({data})=>{
+  if(dirty.value||session.memberId!==member||data?.member!==member||typeof data.title!=="string"||typeof data.summary!=="string")return
+  draft.title=data.title.slice(0,120);draft.summary=data.summary.slice(0,8000)
+  changed();notice.value="已载入 AI 草稿，尚未保存或发布。请先检查隐私和事实。"
+  channel.close()
+ }
+ channel.postMessage(member)
+ setTimeout(()=>channel.close(),30000)
+},{immediate:true})
 </script>
 
 <template>

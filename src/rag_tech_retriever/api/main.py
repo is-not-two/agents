@@ -144,6 +144,7 @@ def create_app(
 
     # 挂载的子应用（MCP）需要其自身 lifespan 初始化会话管理器；
     # FastAPI 挂载不会代跑子应用 lifespan，故在父 lifespan 中手动接力。
+    member_workers = []
     mounted_lifespans: list = []
     # 请求台账：热路径只入内存队列，后台批量落库；表不存在时降级为不可用，不影响业务。
     ledger = RequestLedger(
@@ -172,7 +173,13 @@ def create_app(
             async with contextlib.AsyncExitStack() as stack:
                 for sub_app in mounted_lifespans:
                     await stack.enter_async_context(sub_app.router.lifespan_context(sub_app))
-                yield
+                workers = [asyncio.create_task(start()) for start in member_workers]
+                try:
+                    yield
+                finally:
+                    for worker in workers:
+                        worker.cancel()
+                    await asyncio.gather(*workers, return_exceptions=True)
         finally:
             ledger_task.cancel()
             try:
@@ -511,6 +518,10 @@ def create_app(
     community_questions_enabled = config.env("COMMUNITY_QUESTIONS_ENABLED","0")=="1"
     community_collaboration_enabled = community_questions_enabled and config.env("COMMUNITY_COLLABORATION_ENABLED","0")=="1"
     community_endpoints = frozenset({
+        ("GET", "/api/community/items"), ("POST", "/api/community/items"),
+        ("GET", "/api/community/explore"), ("PUT", "/api/community/explore"),
+        ("GET", "/api/community/explore/models"), ("GET", "/api/community/explore/opportunities"),
+        ("POST", "/api/community/explore/studio"), ("POST", "/api/community/explore/turn"),
         ("GET", "/api/community/questions-status"),
         ("GET", "/api/community/collaboration-status"),
         ("POST", "/api/community/session"), ("DELETE", "/api/community/session"), ("GET", "/api/community/session"), ("GET", "/api/community/draft"), ("POST", "/api/community/revise"),
@@ -524,7 +535,7 @@ def create_app(
         from rag_tech_retriever.platform.community_policy_loader import PolicyProvider
         from rag_tech_retriever.platform.community_public_cache import PublicResponseCache
         application.include_router(community_router(
-            store.transaction, public_origin=community_origin,
+            store.transaction, public_origin=community_origin, explore_context=context, member_workers=member_workers,
             answers=CommunityAnswers(search.connection.load,int(config.env("COMMUNITY_AI_CONCURRENCY","2")),int(config.env("COMMUNITY_AI_TIMEOUT","20")),int(config.env("COMMUNITY_AI_MAX_OUTPUT_TOKENS","512")),deepseek_thinking=config.env("COMMUNITY_AI_DEEPSEEK_THINKING","disabled")),
             session_seconds=int(config.env("COMMUNITY_SESSION_SECONDS", "28800")),
             question_policy=PolicyProvider(root/"config/community-content.json").get if community_questions_enabled else None,

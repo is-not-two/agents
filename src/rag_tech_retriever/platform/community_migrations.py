@@ -38,6 +38,8 @@ MIGRATIONS = (
     "community_admin_console.sql",
     "community_help_history.sql",
     "community_reputation.sql",
+    "community_explore.sql",
+    "community_member_items.sql",
 )
 
 

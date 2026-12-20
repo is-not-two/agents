@@ -109,7 +109,7 @@ def digest(value: str) -> bytes:
     return hashlib.sha256(value.encode()).digest()
 
 
-def create_router(transaction: Callable, *, public_origin: str, session_seconds: int, answers=None, owner_authorized: Callable | None = None, public_cache=None,
+def create_router(transaction: Callable, *, public_origin: str, session_seconds: int, explore_context=None, member_workers=None, answers=None, owner_authorized: Callable | None = None, public_cache=None,
                   attachment_member_bytes: int = 10485760, attachment_total_bytes: int = 536870912,
                   attachment_minimum_bytes: int = 4096, question_policy: Callable | None = None,
                   collaboration_enabled: bool = False,termination_hours: int = 24,support_grant_hours: int = 8,
@@ -817,6 +817,17 @@ def create_router(transaction: Callable, *, public_origin: str, session_seconds:
         response.headers["Cache-Control"]="no-store"
         return {"enabled":question_policy is not None}
 
+    if explore_context is not None:
+        from .cocreate import create_router as build_explore
+        from .personal_space import register_space
+        access = register_space(router, session, same_origin, admin_call, explore_context.config)
+        from .member_items import process_queue, register_items
+        register_items(router, session, same_origin, admin_call, explore_context.config)
+        handlers = []
+        build_explore(explore_context, member_router=router, access=access, handlers=handlers)
+        if member_workers is not None:
+            interval = max(1, int(explore_context.config.env("MEMBER_QUEUE_SECONDS", "3")))
+            member_workers.append(lambda: process_queue(transaction, handlers[0], interval))
     return router
 
 

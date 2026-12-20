@@ -21,6 +21,7 @@ export function createAppRouter(pinia: Pinia) {
   const router = createRouter({
     history: createWebHashHistory(),
     routes: [
+      { path: "/explore/:tool?", name: "explore", component: () => import("@/views/MemberSpace.vue") },
       { path: "/", name: "start", component: () => import("@/views/home/StartView.vue") },
       { path: "/login", name: "login", component: () => import("@/layouts/BlankLayout.vue"),
         children: [{ path: "", component: () => import("@/views/LoginView.vue") }] },
@@ -55,6 +56,7 @@ export function createAppRouter(pinia: Pinia) {
     scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 },
   });
   router.beforeEach(async (to) => {
+    if (to.name === 'explore') return true;
     const auth = useAuth(pinia);
     await auth.ensure();
     if (to.path !== "/login" && !auth.authenticated)
