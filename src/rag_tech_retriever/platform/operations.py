@@ -76,6 +76,10 @@ def configuration_report(
     if selected == "production":
         add("authentication", "pass" if required and len(token) >= 32 else "fail", "生产模式必须显式启用鉴权并配置至少 32 字符访问令牌")
         add("database_secret", "pass" if len(password) >= 16 and password != "change_me" else "fail", "生产模式必须配置至少 16 字符的非示例数据库口令")
+        if env("COMMUNITY_PUBLIC_ORIGIN", ""):
+            release = env("COMMUNITY_ATTACHMENT_RELEASE", "clean")
+            add("community_attachment_release", "pass" if release == "clean" else "fail",
+                "生产社区仅允许扫描通过的附件发布")
         raw_rate = str(env("WEB_RATE_LIMIT_PER_MINUTE", str(web.get("rate_limit_per_minute", ""))))
         add("production_rate_limit", "pass" if raw_rate.isdigit() and int(raw_rate) > 0 else "fail", "生产模式必须启用限流")
     else:

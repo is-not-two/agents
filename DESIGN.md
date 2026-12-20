@@ -1,5 +1,18 @@
 # 本地个人知识与人生规划工作台
 
+## 2026-12-20 · 8771 邀请制续验（域名不计入）
+- 预览专用扫描账号 shilie_scan8771 通过 peer 切换到 shilie_attachment_scanner。补齐帖子附件表列权限，独立 systemd timer 每批至多十件，按结束后 10 秒轮询，服务与更新器自启。部署文件见 deploy/preview/SCAN.md。脚本旧路径被 Git 忽略，发布版本以 deploy/preview 为准。
+- 帖子附件 pending → clean → 移除 → 撤稿；定时器暂停 13 秒时保持 pending，重启后转 clean。协作附件待检 423、完成 200，交付双方下载摘要一致。仅用正常真实材料，不将本次测试视作所有恶意样本的检出率证明。
+- 持续负载：两账号每 5 秒一个 8 并发读取批次，300 秒共 480 次，逐次比对本人资源，P50/95/99/最大 63/78/156/156 ms；不是 480 人在线。并发写此前验证同版本 1 成功 5 冲突。
+- 撤回申请、再申请、拒接、撤销选定、拒绝终止、争议恢复并重新交付验收、争议终止，均由独立会话完成。审核人员自批 403，临时授权降级后原会话 401，结案后再次验收、发消息和提争议均 409。未授权附件读取 404。幂等重发与请求键冲突已核对。
+- 24 小时自然到期验收：工作树 output/preview-expiry-acceptance.json 记录专案，双方回读截止 2026-12-21 13:05:13 +08。13:06:00 已排一次性 shilie-preview-expiry-acceptance.timer，核对 journalctl -u shilie-preview-expiry-acceptance.service 后仍要双方在 8771 回读；未通过前不推送。临时定时器在主机重启后需重新检查。8 小时授权自然过期与权限撤销不是同一验证。已安排 12 月 20 日 21:04 shilie-preview-grant-acceptance.service 仅核对两条授权时间。
+
+## 2026-12-20 · 8771 公开开放门禁（未通过，不推送）
+- 预览仍是 local + verify、邀请制。普通客户端证书链验证失败（curl 60）；固定证书的测试不能替代公网验收。没有域名，暂不切生产。
+- 新增 production 社区附件模式检查：原 structural 配置真实失败，8771 改 clean 并重启后配置报告通过，协作文件接口确认 clean。未验证常驻扫描服务处理真实附件，因此未签收附件全流程。
+- 两受邀账号完成消息、终止申请、撤回、再申请、确认终止，双方 cancelled；此前验收第 2 版及历史在两端浏览器复核通过。
+- 两账号真实列表 1/2/4/8 并发，部署后 60 次结果一致，8 并发 32 次 p95 132ms。6 次同版本写入 1 成功 5 冲突，另一账号不变。只覆盖短时访问，非持续容量结论。CI 通过。
+
 ## 2026-12-20 · 8771 成员知识库、工作流、异步任务与交付
 - #/explore/notes、flows、tasks 使用社区邀请登录，/api/community/items 按会话摘要与 X-Community-Member 双重确认身份，数据库再次绑定 active 成员。成员资源以 (member_id,id) 定位，普通应用角色无表读写权限。原站主的个人资源不复制，不把 /api/knowledge 或 /api/workflows 改成社区公开接口。
 - 预览迁移由 community_migrations.psql_script(target="tencent") 在 community_reputation.sql 后生成 community_explore.sql 和 community_member_items.sql。原文件的旧环境角色由生成器转换，禁止把原始模板直接套到腾讯预览库。

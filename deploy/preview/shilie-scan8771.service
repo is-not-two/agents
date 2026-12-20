@@ -1,0 +1,19 @@
+[Unit]
+Description=Shilie 8771 private attachment scanner
+After=postgresql.service clamav-daemon.service
+Wants=clamav-daemon.service
+[Service]
+Type=oneshot
+User=shilie_scan8771
+SupplementaryGroups=clamav
+WorkingDirectory=/opt/shilie/scan8771
+Environment="COMMUNITY_SCANNER_DSN=host=/var/run/postgresql port=5433 dbname=shilie_full_20261125 user=shilie_scan8771"
+Environment=COMMUNITY_SCANNER_ROLE=shilie_attachment_scanner
+Environment=COMMUNITY_CLAMD_SOCKET=/run/clamav/clamd.ctl
+ExecStart=/usr/bin/python3 -B /opt/shilie/scan8771/community_scan_batch.py --limit 10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+TimeoutStartSec=80
