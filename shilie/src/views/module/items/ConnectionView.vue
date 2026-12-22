@@ -2,6 +2,7 @@
 import { onMounted, ref } from "vue";
 import { isDemo, messageOf, request, send } from "@/api";
 type Config = { base_url: string; model: string; revision: string; has_api_key: boolean; configured: boolean };
+type TestResult = { ok: boolean; message?: string };
 const config = ref<Config>(), base = ref(""), model = ref(""), key = ref(""), busy = ref(false), error = ref(""), note = ref("");
 function adopt(value: Config) { config.value = value; base.value = value.base_url; model.value = value.model; key.value = ""; }
 async function run(action: () => Promise<void>) {
@@ -13,7 +14,11 @@ function load() { return run(async () => adopt(await request<Config>("model-conn
 onMounted(load);
 function payload() { return { base_url: base.value, model: model.value, api_key: key.value, revision: config.value?.revision }; }
 function save() { return run(async () => { adopt(await send<Config>("model-connection", payload(), "PUT")); note.value = "连接已保存。"; }); }
-function test() { return run(async () => { await send("model-connection/test", payload()); note.value = "连接测试通过，未保存输入。"; }); }
+function test() { return run(async () => {
+  const result = await send<TestResult>("model-connection/test", payload());
+  if (!result.ok) throw new Error(result.message || "连接测试失败，请检查配置。");
+  note.value = (result.message || "连接测试通过") + "；未保存输入。";
+}); }
 </script>
 <template>
   <section class="business-stack">

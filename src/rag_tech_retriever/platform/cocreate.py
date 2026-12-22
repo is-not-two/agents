@@ -31,6 +31,26 @@ RETRY_NOTE = (
     "请只返回一个合法的 JSON 对象，不要代码块、解释或前后缀。"
 )
 ATTEMPTS = 2
+FIRST_TURN_COMPLETION_NOTES = {
+    "plan": (
+        "上一版首轮草稿不完整。请保留已回应用户的内容，并补出非空 title 和至少 2 条具体、"
+        "现在就能开始的 tasks；不要以缺信息为由留空，due_date 可以为空。仍只追问一个最关键的问题，"
+        "只返回一个合法 JSON 对象。"
+    ),
+    "wishes": (
+        "上一版首轮草稿缺了心愿条目。只要用户已经说出想要的东西、体验或计划，就至少写入一件心愿；"
+        "没说的预算或日期留空，不要编造。仍只追问一个最关键的问题，只返回一个合法 JSON 对象。"
+    ),
+    "parallel": (
+        "上一版首轮草稿不完整：需要三条不同路线，且每条路线至少 2 条具体行动步骤。请保留已有内容并补齐；"
+        "仍只追问一个最关键的问题，只返回一个合法 JSON 对象。"
+    ),
+}
+_GOAL_HINT = re.compile(r"想|要|打算|计划|目标|准备|帮|怎么|怎样|如何|开始|完成|养成|学会|安排|拆|转|做")
+_NO_PLAN_HINT = re.compile(
+    r"不是来.*(?:计划|规划)|不要(?:给|排|做).{0,4}(?:计划|规划|步骤)|别(?:给|排|做).{0,4}(?:计划|规划|步骤)"
+    r"|只想(?:先)?(?:了解|知道|问问|咨询|看)|只是(?:想)?(?:了解|问问|看看)|先别(?:排|做|给)|先不(?:用)?(?:排|做)"
+)
 LOCK_LABELS = {
     "title": "规划名称",
     "kind": "类型",
@@ -80,7 +100,7 @@ class Limits:
     """单次共创调用的边界；由路由从 web.yaml 读取后传入。"""
 
     max_tokens: int = 1200
-    parallel_max_tokens: int = 2600
+    parallel_max_tokens: int = 4096
     timeout: int = 40
     parallel_timeout: int = 100
     max_messages: int = 30
@@ -439,6 +459,35 @@ def clean_messages(messages: object, *, limits: Limits = DEFAULT_LIMITS) -> list
     return result
 
 
+def first_turn_needs_completion(template: str, draft: dict, history: list[dict], base: dict) -> bool:
+    """首轮已经在描述目标却只回了空壳时，触发一次补全重试。
+
+    纯问候或只问信息不强制塞计划；用户若给出目标，至少应有可修改的初步步骤。
+    这里只判断结构完整性，不替模型编造内容。
+    """
+    if len(history) != 1 or history[0].get("role") != "user":
+        return False
+    if _NO_PLAN_HINT.search(history[0]["content"]):
+        return False
+    if template == "plan":
+        if base["title"] or base["description"] or base["tasks"]:
+            return False
+        looks_like_goal = len(history[0]["content"].strip()) >= 4 and bool(_GOAL_HINT.search(history[0]["content"]))
+        return looks_like_goal and (not draft["title"] or len(draft["tasks"]) < 2)
+    if template == "wishes":
+        if base["wishes"]:
+            return False
+        looks_like_wish = len(history[0]["content"].strip()) >= 4 and bool(_GOAL_HINT.search(history[0]["content"]))
+        return looks_like_wish and not draft["wishes"]
+    if template == "parallel":
+        if base["topic"] or base["routes"]:
+            return False
+        looks_like_goal = len(history[0]["content"].strip()) >= 4 and bool(_GOAL_HINT.search(history[0]["content"]))
+        routes = draft["routes"]
+        return looks_like_goal and (len(routes) < 3 or any(len(route["tasks"]) < 2 for route in routes))
+    return False
+
+
 def build_chat(system: str, history: list[dict], draft: dict, locked: list[str], *, today: str = "") -> list[dict]:
     """把系统提示词、当前草稿与锁定字段拼成 chat messages；草稿放在 system 末尾。"""
     context = [
@@ -451,6 +500,10 @@ def build_chat(system: str, history: list[dict], draft: dict, locked: list[str],
     ]
     if today:
         context.append(f"今天是 {today}（UTC+8）。")
+    context.append(
+        "当前草稿只在草稿区，尚未保存。除非用户已确认保存，reply 不得说“已保存”“已记进清单”“已写入”或“已创建”；"
+        "只能说“先放进草稿/清单草稿”，需要时提示可在草稿区确认保存。"
+    )
     context.append(
         '请只返回一个 JSON 对象：{"reply": "给用户的回应", "suggestions": ["快捷回复"], "draft": {…}}；不要代码块或额外文字。'
     )
@@ -498,6 +551,7 @@ def cocreate_turn(
     request_messages = build_chat(system, history, base, locks, today=today)
     parsed: dict | None = None
     envelope: dict | None = None
+    raw_draft: dict | None = None
     last_error = "模型未返回可用结果，本次未改动草稿，请稍后重试"
     for attempt in range(ATTEMPTS):
         body = {
@@ -526,6 +580,14 @@ def cocreate_turn(
             raise CocreateError(last_error) from exc
         try:
             parsed = extract_turn(content)
+            candidate = normalize_draft(template, parsed["draft"], base, limits=limits)
+            if first_turn_needs_completion(template, candidate, history, base):
+                logger.warning("cocreate incomplete first draft template=%s attempt=%s", template, attempt + 1)
+                last_error = "模型首轮草稿不完整，本次未改动草稿，请重试"
+                if attempt + 1 < ATTEMPTS:
+                    request_messages = [*request_messages, {"role": "user", "content": FIRST_TURN_COMPLETION_NOTES[template]}]
+                    continue
+            raw_draft = candidate
             break
         except CocreateError as exc:
             logger.warning("cocreate unusable reply attempt=%s: %s", attempt + 1, exc)
@@ -534,9 +596,8 @@ def cocreate_turn(
                 request_messages = [*request_messages, {"role": "user", "content": RETRY_NOTE}]
                 continue
             raise
-    if parsed is None or envelope is None:  # pragma: no cover - 循环内已抛出
+    if parsed is None or envelope is None or raw_draft is None:  # pragma: no cover - 循环内已抛出
         raise CocreateError(last_error)
-    raw_draft = normalize_draft(template, parsed["draft"], base, limits=limits)
     attempted = changed_fields(template, base, raw_draft)
     preserved = [LOCK_LABELS[field] for field in locks if field in attempted]
     updated = merge_locked(template, raw_draft, base, locks, limits=limits)

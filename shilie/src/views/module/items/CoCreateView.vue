@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
-import { onBeforeRouteLeave } from "vue-router";
+import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import {
-  ArrowUp, CalendarDays, Check, GitBranch, Heart, ListTodo, Lock, LockOpen, Map, Plus, RotateCcw, Trash2, Undo2,
+  ArrowUp, CalendarDays, Check, GitBranch, Heart, ListTodo, Lock, LockOpen, Map, Plus, RotateCcw, Sparkles, Trash2, Undo2,
 } from "lucide-vue-next";
+import MarkdownText from "@/components/markdown";
 import { isDemo, messageOf, request, send } from "@/api";
 
 /* ───────────── 类型与常量 ───────────── */
@@ -32,7 +33,7 @@ interface LifeRoute {
 }
 interface ParallelDraft { topic: string; routes: LifeRoute[] }
 
-interface ChatMessage { id: number; role: "user" | "assistant"; text: string; suggestions?: string[]; note?: boolean }
+interface ChatMessage { id: number; role: "user" | "assistant"; text: string; suggestions?: string[]; note?: boolean; model?: string }
 interface HistoryItem { role: "user" | "assistant"; content: string }
 interface UndoEntry { draft: PlanDraft | WishesDraft | ParallelDraft; locked: string[] }
 
@@ -53,6 +54,21 @@ interface ParallelState {
 }
 type AnyState = PlanState | WishState | ParallelState;
 type RouteMode = "single" | "custom";
+
+interface StoredState {
+  draft: PlanDraft | WishesDraft | ParallelDraft;
+  history: HistoryItem[];
+  messages: ChatMessage[];
+  locked: string[];
+  undo: UndoEntry[];
+}
+interface StoredParallelView { routeMode: RouteMode; chosenKey: string; mixTasks: RouteTask[] }
+interface StoredPayload {
+  v: 1; savedAt: number; active: TemplateKey;
+  inputs: Record<TemplateKey, string>;
+  states: Partial<Record<TemplateKey, StoredState>>;
+  parallelView?: StoredParallelView;
+}
 
 interface TurnResponse {
   template: TemplateKey; reply: string; suggestions: string[]; draft: unknown;
@@ -125,6 +141,8 @@ const descEl = ref<HTMLTextAreaElement | null>(null);
 const liveText = ref("");
 const toastText = ref("");
 let toastTimer = 0;
+const route = useRoute(), router = useRouter();
+const showExplore = ref(false);
 
 const vault = reactive({
   checked: false, loading: false, configured: false, strong: false, ticket: "", password: "",
@@ -158,7 +176,6 @@ const planMissing = computed<string[]>(() => {
   const draft = plan.draft;
   const missing: string[] = [];
   if (!draft.title.trim()) missing.push("规划名称");
-  if (!draft.description.trim()) missing.push("为什么重要");
   if (!draft.tasks.length || draft.tasks.some(task => !task.title.trim())) missing.push("行动步骤");
   return missing;
 });
@@ -181,8 +198,9 @@ const planConfirmTitle = computed(() => {
 const planConfirmDetail = computed(() => {
   if (plan.saved) return "已写入你的规划列表；点「再写一份」可继续整理。";
   if (plan.saving) return "正在写入规划列表，请稍候。";
-  if (plan.busy) return "AI 正在整理右栏草稿。";
-  if (!planReady.value) return "还差：" + planMissing.value.join("、") + "。可在右栏补上，或继续聊。";
+  if (plan.busy) return "AI 正在整理草稿区。";
+  if (!planReady.value) return "还差：" + planMissing.value.join("、") + "。可在草稿区补上，或继续聊。";
+  if (!plan.draft.description.trim()) return "确认后写入「人生规划」；「为什么重要」可以先留空，之后在规划里补。";
   return "确认后写入「人生规划」，任务放进阶段「行动步骤」。";
 });
 const planConfirmLabel = computed(() => (plan.saved ? "已保存" : plan.saving ? "保存中…" : "确认保存为规划"));
@@ -200,8 +218,8 @@ const wishConfirmTitle = computed(() => {
 const wishConfirmDetail = computed(() => {
   if (wish.saved) return "已逐条加密写入；到「私密区」输入口令即可查看。";
   if (wish.saving) return "正在逐条加密写入私密心愿清单，请稍候。";
-  if (wish.busy) return "AI 正在整理右栏草稿。";
-  if (!wishReady.value) return "还差：" + wishMissing.value.join("、") + "。可在右栏补上，或继续聊。";
+  if (wish.busy) return "AI 正在整理草稿区。";
+  if (!wishReady.value) return "还差：" + wishMissing.value.join("、") + "。可在草稿区补上，或继续聊。";
   if (!vault.checked) return "正在读取私密区状态…";
   if (!vault.configured) return "先到「私密区」设置私密口令；草稿可继续整理。";
   if (!vault.ticket) return "输入私密口令解锁后即可保存，每条心愿单独加密。";
@@ -631,10 +649,31 @@ function applyTurn(state: AnyState, before: PlanDraft | WishesDraft | ParallelDr
     }
   }
   state.messages.push({
-    id: nextId(), role: "assistant", text: result.reply, suggestions: [...(result.suggestions || [])],
+    id: nextId(), role: "assistant", text: result.reply, suggestions: [...(result.suggestions || [])], model: result.model,
   });
   state.history.push({ role: "assistant", content: result.reply });
-  live(result.changed.length ? "AI 已回复并更新了右侧草稿" : "AI 已回复");
+  live(result.changed.length ? "AI 已回复并更新了草稿区" : "AI 已回复");
+}
+
+function fillOpening(text: string) {
+  const state = cur.value;
+  if (state.busy || state.saved) return;
+  inputs[active.value] = text;
+  live("已填入输入框，可以改完再发送");
+  void nextTick(() => { resizeComposer(); composerEl.value?.focus({ preventScroll: true }); });
+}
+
+function revealComposerOnNarrow() {
+  if (typeof window === "undefined" || !window.matchMedia("(max-width: 760px)").matches) return;
+  void nextTick(() => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const box = composerEl.value?.closest(".co-composer")?.getBoundingClientRect();
+    if (!box) return;
+    const hint = document.querySelector(".co-composer-hint")?.getBoundingClientRect();
+    const bottom = Math.max(box.bottom, hint?.bottom ?? box.bottom);
+    const target = Math.min(document.documentElement.scrollHeight - window.innerHeight, Math.max(0, window.scrollY + bottom - window.innerHeight + 18));
+    window.scrollTo({ top: target, behavior: reduce ? "auto" : "smooth" });
+  });
 }
 
 async function sendText(raw: string) {
@@ -666,7 +705,11 @@ async function sendText(raw: string) {
   } finally {
     state.busy = false;
     scrollChat();
-    void nextTick(resizeComposer);
+    void nextTick(() => {
+      resizeComposer();
+      if (window.matchMedia("(max-width: 760px)").matches) revealComposerOnNarrow();
+      else if (!state.saved) composerEl.value?.focus({ preventScroll: true });
+    });
   }
 }
 
@@ -808,18 +851,340 @@ async function confirmParallel() {
   }
 }
 
+/* ───────────── 本机草稿暂存：未保存草稿跨刷新/换页恢复，保存或重新开始即清除 ───────────── */
+
+const DRAFT_STORAGE_KEY = "shilie.cocreate.draft.v1";
+const TEMPLATE_KEYS: TemplateKey[] = ["plan", "wishes", "parallel"];
+const PLAN_LOCKABLE = ["title", "kind", "description", "tasks"] as const;
+const WISH_LOCKABLE = ["wishes"] as const;
+const PARALLEL_LOCKABLE = ["topic", "routes"] as const;
+const MAX_STORED_ROUTES = 12;
+const storageAvailable = ref(true);
+const storageRestored = ref(false);
+const hasStoredDraft = ref(false);
+const storedAt = ref(0);
+let flushTimer = 0;
+
+const isObj = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const textOf = (value: unknown): string => (typeof value === "string" ? value : "");
+const priorityOf = (value: unknown): Priority =>
+  value === "p0" || value === "p1" || value === "p2" || value === "p3" ? value : "p2";
+
+function restoreTask(value: unknown): RouteTask | null {
+  if (!isObj(value)) return null;
+  return { title: textOf(value.title), due_date: textOf(value.due_date), priority: priorityOf(value.priority) };
+}
+function restoreTaskList(value: unknown, max: number): RouteTask[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, max).map(restoreTask).filter((task): task is RouteTask => task !== null);
+}
+function restorePlanDraft(value: unknown): PlanDraft | null {
+  if (!isObj(value)) return null;
+  return {
+    title: textOf(value.title), kind: value.kind === "side" ? "side" : "main",
+    description: textOf(value.description),
+    tasks: restoreTaskList(value.tasks, MAX_TASKS).map(task => ({ ...task })),
+  };
+}
+function restoreWishDraft(value: unknown): WishesDraft | null {
+  if (!isObj(value) || !Array.isArray(value.wishes)) return null;
+  const wishes: WishItem[] = [];
+  for (const raw of value.wishes.slice(0, MAX_WISHES)) {
+    if (!isObj(raw)) continue;
+    const category: WishCategory = typeof raw.category === "string" && (WISH_CATEGORIES as readonly string[]).includes(raw.category)
+      ? raw.category as WishCategory : "心愿";
+    wishes.push({ title: textOf(raw.title), category, price: textOf(raw.price), note: textOf(raw.note) });
+  }
+  return { wishes };
+}
+function restoreRoute(value: unknown): LifeRoute | null {
+  if (!isObj(value)) return null;
+  return {
+    key: textOf(value.key), name: textOf(value.name), tagline: textOf(value.tagline), timeline: textOf(value.timeline),
+    risk: textOf(value.risk), reversibility: textOf(value.reversibility), fit: textOf(value.fit), avoid: textOf(value.avoid),
+    tasks: restoreTaskList(value.tasks, MAX_ROUTE_TASKS),
+  };
+}
+function restoreParallelDraft(value: unknown): ParallelDraft | null {
+  if (!isObj(value)) return null;
+  const routes = Array.isArray(value.routes)
+    ? value.routes.slice(0, MAX_STORED_ROUTES).map(restoreRoute).filter((route): route is LifeRoute => route !== null)
+    : [];
+  return { topic: textOf(value.topic), routes };
+}
+function restoreDraftValue(key: TemplateKey, value: unknown): PlanDraft | WishesDraft | ParallelDraft | null {
+  if (key === "plan") return restorePlanDraft(value);
+  if (key === "wishes") return restoreWishDraft(value);
+  return restoreParallelDraft(value);
+}
+function restoreHistory(value: unknown): HistoryItem[] {
+  if (!Array.isArray(value)) return [];
+  const out: HistoryItem[] = [];
+  for (const raw of value.slice(-200)) {
+    if (!isObj(raw) || typeof raw.content !== "string") continue;
+    if (raw.role !== "user" && raw.role !== "assistant") continue;
+    out.push({ role: raw.role, content: raw.content });
+  }
+  return out;
+}
+function restoreMessages(value: unknown, greeting: string, chips: string[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  if (Array.isArray(value)) {
+    for (const raw of value.slice(-200)) {
+      if (!isObj(raw) || typeof raw.text !== "string") continue;
+      const message: ChatMessage = { id: nextId(), role: raw.role === "user" ? "user" : "assistant", text: raw.text };
+      if (Array.isArray(raw.suggestions)) {
+        const suggestions = raw.suggestions.filter((item): item is string => typeof item === "string").slice(0, 8);
+        if (suggestions.length) message.suggestions = suggestions;
+      }
+      if (typeof raw.model === "string" && /^[A-Za-z0-9_.:/+@-]{1,160}$/.test(raw.model)) message.model = raw.model;
+      if (raw.note === true) message.note = true;
+      out.push(message);
+    }
+  }
+  if (!out.length) out.push({ id: nextId(), role: "assistant", text: greeting, suggestions: [...chips] });
+  return out;
+}
+function restoreLocked(value: unknown, allowed: readonly string[]): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((item): item is string => typeof item === "string" && allowed.includes(item)))];
+}
+function restoreUndo(key: TemplateKey, value: unknown, allowed: readonly string[]): UndoEntry[] {
+  if (!Array.isArray(value)) return [];
+  const out: UndoEntry[] = [];
+  for (const raw of value.slice(-30)) {
+    if (!isObj(raw)) continue;
+    const draft = restoreDraftValue(key, raw.draft);
+    if (!draft) continue;
+    out.push({ draft, locked: restoreLocked(raw.locked, allowed) });
+  }
+  return out;
+}
+
+function restorePlanFrom(value: Record<string, unknown>): boolean {
+  const draft = restorePlanDraft(value.draft);
+  if (!draft) return false;
+  plan.draft = draft;
+  plan.history = restoreHistory(value.history);
+  plan.messages = restoreMessages(value.messages, PLAN_GREETING, PLAN_START_CHIPS);
+  plan.locked = restoreLocked(value.locked, PLAN_LOCKABLE);
+  plan.undo = restoreUndo("plan", value.undo, PLAN_LOCKABLE);
+  return true;
+}
+function restoreWishFrom(value: Record<string, unknown>): boolean {
+  const draft = restoreWishDraft(value.draft);
+  if (!draft) return false;
+  wish.draft = draft;
+  wish.history = restoreHistory(value.history);
+  wish.messages = restoreMessages(value.messages, WISH_GREETING, WISH_START_CHIPS);
+  wish.locked = restoreLocked(value.locked, WISH_LOCKABLE);
+  wish.undo = restoreUndo("wishes", value.undo, WISH_LOCKABLE);
+  return true;
+}
+function restoreParallelFrom(value: Record<string, unknown>): boolean {
+  const draft = restoreParallelDraft(value.draft);
+  if (!draft) return false;
+  parallel.draft = draft;
+  parallel.history = restoreHistory(value.history);
+  parallel.messages = restoreMessages(value.messages, PARALLEL_GREETING, PARALLEL_START_CHIPS);
+  parallel.locked = restoreLocked(value.locked, PARALLEL_LOCKABLE);
+  parallel.undo = restoreUndo("parallel", value.undo, PARALLEL_LOCKABLE);
+  return true;
+}
+function dropStoredDraft() {
+  try { window.localStorage.removeItem(DRAFT_STORAGE_KEY); } catch { /* storage blocked: keep working in memory */ }
+}
+function detectStorage(): boolean {
+  try {
+    const probe = DRAFT_STORAGE_KEY + ".probe";
+    window.localStorage.setItem(probe, "1");
+    window.localStorage.removeItem(probe);
+    return true;
+  } catch { return false; }
+}
+function restoreDraft() {
+  storageAvailable.value = detectStorage();
+  if (!storageAvailable.value) return;
+  let raw: string | null = null;
+  try { raw = window.localStorage.getItem(DRAFT_STORAGE_KEY); } catch { storageAvailable.value = false; return; }
+  if (!raw) return;
+  let data: unknown;
+  try { data = JSON.parse(raw); } catch { dropStoredDraft(); return; }
+  if (!isObj(data) || data.v !== 1 || !isObj(data.states)) { dropStoredDraft(); return; }
+  const states = data.states;
+  const restoredKeys: TemplateKey[] = [];
+  if (isObj(states.plan) && restorePlanFrom(states.plan)) restoredKeys.push("plan");
+  if (isObj(states.wishes) && restoreWishFrom(states.wishes)) restoredKeys.push("wishes");
+  if (isObj(states.parallel) && restoreParallelFrom(states.parallel)) restoredKeys.push("parallel");
+  let restoredInput = false;
+  if (isObj(data.inputs)) {
+    for (const key of TEMPLATE_KEYS) {
+      const value = data.inputs[key];
+      if (typeof value === "string" && value) { inputs[key] = value.slice(0, 800); restoredInput = true; }
+    }
+  }
+  if (restoredKeys.includes("parallel") && isObj(data.parallelView)) {
+    const view = data.parallelView;
+    routeMode.value = view.routeMode === "custom" ? "custom" : "single";
+    chosenKey.value = typeof view.chosenKey === "string" && view.chosenKey ? view.chosenKey : "steady";
+    mixTasks.value = restoreTaskList(view.mixTasks, MAX_TASKS);
+  }
+  if (!restoredKeys.length && !restoredInput) { dropStoredDraft(); return; }
+  if (typeof data.active === "string" && (TEMPLATE_KEYS as string[]).includes(data.active)) {
+    active.value = data.active as TemplateKey;
+  }
+  storageRestored.value = true;
+  hasStoredDraft.value = true;
+  storedAt.value = typeof data.savedAt === "number" && Number.isFinite(data.savedAt) ? data.savedAt : Date.now();
+  live("已恢复上次未保存的草稿");
+}
+
+function stateFor(key: TemplateKey): AnyState {
+  if (key === "plan") return plan;
+  if (key === "wishes") return wish;
+  return parallel;
+}
+function worthStoring(key: TemplateKey, state: AnyState): boolean {
+  if (state.saved) return false;
+  return dirty(state) || state.locked.length > 0 || state.undo.length > 0 || inputs[key].length > 0;
+}
+function captureState(state: AnyState): StoredState {
+  return {
+    draft: clone(state.draft),
+    history: state.history.map(item => ({ role: item.role, content: item.content })),
+    messages: state.messages.map(message => {
+      const copy: ChatMessage = { id: message.id, role: message.role, text: message.text };
+      if (message.suggestions) copy.suggestions = [...message.suggestions];
+      if (message.model) copy.model = message.model;
+      if (message.note) copy.note = true;
+      return copy;
+    }),
+    locked: [...state.locked],
+    undo: state.undo.map(entry => ({ draft: clone(entry.draft), locked: [...entry.locked] })),
+  };
+}
+function flushDraft() {
+  window.clearTimeout(flushTimer);
+  flushTimer = 0;
+  if (!storageAvailable.value) return;
+  const inputSnapshot: Record<TemplateKey, string> = { plan: inputs.plan.slice(0, 800), wishes: inputs.wishes.slice(0, 800), parallel: inputs.parallel.slice(0, 800) };
+  for (const key of TEMPLATE_KEYS) {
+    if (stateFor(key).saved) inputSnapshot[key] = "";
+  }
+  const payload: StoredPayload = {
+    v: 1, savedAt: Date.now(), active: active.value, inputs: inputSnapshot, states: {},
+  };
+  for (const key of TEMPLATE_KEYS) {
+    const state = stateFor(key);
+    if (!worthStoring(key, state)) continue;
+    payload.states[key] = captureState(state);
+  }
+  const hasState = Object.keys(payload.states).length > 0;
+  const hasInput = TEMPLATE_KEYS.some(key => inputSnapshot[key].length > 0);
+  try {
+    if (!hasState && !hasInput) {
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+      hasStoredDraft.value = false;
+      storedAt.value = 0;
+      storageRestored.value = false;
+      return;
+    }
+    if (payload.states.parallel) {
+      payload.parallelView = { routeMode: routeMode.value, chosenKey: chosenKey.value, mixTasks: mixTasks.value.map(task => ({ ...task })) };
+    }
+    window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    hasStoredDraft.value = true;
+    storedAt.value = payload.savedAt;
+    storageRestored.value = false;
+  } catch {
+    // 配额不足或隐私模式禁写：不中断当前编辑，降级为仅本页保存。
+    storageAvailable.value = false;
+    storageRestored.value = false;
+  }
+}
+function scheduleFlush() {
+  if (!storageAvailable.value) return;
+  window.clearTimeout(flushTimer);
+  flushTimer = window.setTimeout(() => { flushTimer = 0; flushDraft(); }, 250);
+}
+
+const stashNote = computed(() => {
+  if (!storageAvailable.value) return "本机暂存不可用，草稿仅保留在本页";
+  if (storageRestored.value) return "已恢复上次未保存的草稿";
+  if (hasStoredDraft.value) {
+    const time = new Date(storedAt.value);
+    const hh = String(time.getHours()).padStart(2, "0");
+    const mm = String(time.getMinutes()).padStart(2, "0");
+    return `草稿已暂存到本机 ${hh}:${mm}`;
+  }
+  return "未保存草稿会自动暂存在本机";
+});
+const composerHint = computed(() => {
+  if (!storageAvailable.value) return "发给当前模型 · 不公开 · 草稿仅留本页 · Enter 发送";
+  return active.value === "parallel"
+    ? "发给当前模型 · 不公开 · 约 10–60 秒/轮 · Enter 发送"
+    : "发给当前模型 · 不公开 · 约 5–25 秒/轮 · Enter 发送";
+});
+const busyHint = computed(() => active.value === "parallel"
+  ? "正在整理三条路线（通常约 10–60 秒）…"
+  : "正在整理草稿（通常约 5–25 秒）…");
+
+restoreDraft();
+function applyIncomingTemplate() {
+  const rawTemplate = route.query.template;
+  const template = (Array.isArray(rawTemplate) ? rawTemplate[0] : rawTemplate) as TemplateKey | undefined;
+  const requested = template && (TEMPLATE_KEYS as string[]).includes(template) ? template : "";
+  if (requested) active.value = requested;
+  const rawPrompt = route.query.prompt;
+  const prompt = typeof rawPrompt === "string" ? rawPrompt.trim().slice(0, 800) : "";
+  if (prompt) {
+    const state = stateFor(active.value);
+    const pristine = !dirty(state) && !state.saved && !state.locked.length && !state.undo.length
+      && !state.history.length && !inputs[active.value].trim();
+    if (pristine) {
+      inputs[active.value] = prompt;
+      live("已载入示例问题，可以直接发送，也可以先改成你的情况");
+    } else {
+      toast("你已有未保存的草稿，示例问题没有覆盖它；可手动输入或重新开始");
+    }
+  }
+  if (requested || prompt) {
+    const query = { ...route.query };
+    delete query.template;
+    delete query.prompt;
+    void router.replace({ path: route.path, query });
+  }
+}
+applyIncomingTemplate();
+watch([active, () => plan, () => wish, () => parallel, () => inputs, routeMode, chosenKey, () => mixTasks.value], () => {
+  scheduleFlush();
+}, { deep: true });
+
 /* ───────────── 生命周期 ───────────── */
 
-onMounted(() => { scrollChat(); void nextTick(() => { resizeComposer(); growDesc(); }); });
+onMounted(() => {
+  window.addEventListener("pagehide", flushDraft);
+  if (active.value === "wishes" && !vault.checked && !vault.loading) void checkVault();
+  scrollChat();
+  void nextTick(() => {
+    resizeComposer(); growDesc();
+    composerEl.value?.focus({ preventScroll: true });
+  });
+});
 onUnmounted(() => {
+  window.removeEventListener("pagehide", flushDraft);
+  flushDraft();
   window.clearTimeout(toastTimer);
   vault.ticket = "";
   vault.password = "";
 });
 
 onBeforeRouteLeave(() => {
-  if (anyBusy.value) return window.confirm("AI 正在处理或保存，离开会丢失当前草稿。确定离开吗？");
-  if (dirty(plan) || dirty(wish)) return window.confirm("当前草稿尚未保存，离开后会丢失。确定离开吗？");
+  if (anyBusy.value) return window.confirm("AI 正在处理或保存，离开会中断当前请求，未返回的结果不会写入。确定离开吗？");
+  if (!storageAvailable.value && (dirty(plan) || dirty(wish) || dirty(parallel))) {
+    return window.confirm("当前浏览器无法暂存草稿，离开后会丢失。确定离开吗？");
+  }
   return true;
 });
 </script>
@@ -856,20 +1221,26 @@ onBeforeRouteLeave(() => {
           </button>
         </div>
         <div class="co-top-side">
+          <span class="co-stash" :class="{ 'is-warn': !storageAvailable }" role="status">{{ stashNote }}</span>
+          <button v-if="!isDemo" type="button" class="co-ghost" :aria-expanded="showExplore" aria-controls="cocreate-explore-tools" @click="showExplore = !showExplore">
+            <Sparkles :size="13" aria-hidden="true" /> {{ showExplore ? "收起探索工具" : "探索工具" }}
+          </button>
           <button type="button" class="co-ghost" :disabled="anyBusy" @click="resetActive">
             <RotateCcw :size="13" aria-hidden="true" /> 重新开始
           </button>
         </div>
       </div>
 
-      <DiscoveryStudio @experiment="active === 'wishes' ? switchTemplate('plan') : undefined; nextTick(()=>lab?.fromStudio($event))" ref="studio" v-if="!isDemo" />
-      <ExploreLab ref="lab" @review="studio?.review($event)" :route-goal="active !== 'parallel' ? '' : [parallel.draft.topic, routeMode === 'custom' ? '我的混搭' : selectedRoute?.name, ...(routeMode === 'custom' ? mixTasks : selectedRoute?.tasks ?? []).map(t => t.title)].filter(Boolean).join(' · ')" v-if="active !== 'wishes'" :key="active" :busy="anyBusy" :saved="!!cur.saved" :text="inputText" @insert="inputText = $event; composerEl?.focus()" />
+      <div v-if="showExplore && !isDemo" id="cocreate-explore-tools" class="co-explore-panel">
+        <DiscoveryStudio @experiment="active === 'wishes' ? switchTemplate('plan') : undefined; nextTick(()=>lab?.fromStudio($event))" ref="studio" />
+        <ExploreLab v-if="active !== 'wishes'" ref="lab" @review="studio?.review($event)" :route-goal="active !== 'parallel' ? '' : [parallel.draft.topic, routeMode === 'custom' ? '我的混搭' : selectedRoute?.name, ...(routeMode === 'custom' ? mixTasks : selectedRoute?.tasks ?? []).map(t => t.title)].filter(Boolean).join(' · ')" :key="active" :busy="anyBusy" :saved="!!cur.saved" :text="inputText" @insert="inputText = $event; composerEl?.focus()" />
+      </div>
       <div class="co-stage">
         <!-- 对话 -->
         <section class="co-dialogue" aria-label="与 AI 对话">
           <div class="co-pane-head">
             <div class="co-pane-title"><span class="co-ai-seal" aria-hidden="true">时</span><h2>对话</h2></div>
-            <span class="co-pane-hint">AI 一次只问一件事</span>
+            <span class="co-pane-hint">首轮先给初步步骤 · 再追问 1 件事</span>
           </div>
           <div ref="chatEl" class="co-chat" :class="{ 'is-empty': !cur.history.length && !cur.busy }" role="log" aria-live="polite" aria-relevant="additions">
             <template v-for="message in cur.messages" :key="message.id">
@@ -878,21 +1249,22 @@ onBeforeRouteLeave(() => {
                 <span class="co-ai-mark" aria-hidden="true">时</span>
                 <div class="co-msg-body">
                   <p class="co-msg-name">时列 · AI 共创</p>
-                  <p class="co-ai-text">{{ message.text }}</p>
+                  <MarkdownText class="co-ai-text" :text="message.text" />
+                  <p v-if="message.model" class="co-msg-source">由 {{ message.model }} 生成 · 未公开、未保存</p>
                 </div>
               </div>
               <div v-else class="co-msg co-msg-user"><p class="co-user-bubble">{{ message.text }}</p></div>
             </template>
             <div v-if="cur.busy" class="co-typing" role="status">
               <span class="co-typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span>正在读你的话，整理到右栏…</span>
+              <span>{{ busyHint }}</span>
             </div>
           </div>
           <div v-if="chips.length" class="co-chips" aria-label="快捷回答">
-            <span v-if="!cur.history.length" class="co-chips-label">可以这样开头</span>
+            <span class="co-chips-label">{{ cur.history.length ? "接下来可以这样回（点一下填入，可修改）" : "可以这样开头（点一下填入，可修改）" }}</span>
             <button
               v-for="chip in chips" :key="chip" type="button" class="co-chip"
-              :disabled="cur.busy || cur.saved" @click="sendText(chip)"
+              :disabled="cur.busy || cur.saved" @click="fillOpening(chip)"
             >{{ chip }}</button>
           </div>
           <p v-if="cur.error" class="co-error" role="alert">{{ cur.error }}</p>
@@ -907,7 +1279,7 @@ onBeforeRouteLeave(() => {
               :disabled="cur.saved || cur.busy || !inputText.trim()"
             ><ArrowUp :size="16" aria-hidden="true" /></button>
           </form>
-          <div class="co-composer-hint">Enter 发送 · Shift + Enter 换行 · 草稿只保存在本页，确认保存后才写入</div>
+          <div class="co-composer-hint">{{ composerHint }}</div>
         </section>
 
         <!-- 人生规划草稿 -->
@@ -1415,6 +1787,7 @@ onBeforeRouteLeave(() => {
 .co-create textarea:focus-visible { outline: none; }
 .co-create a { color: var(--co-accent-deep); text-decoration: underline; text-underline-offset: 2px; }
 .co-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.co-explore-panel { display: grid; gap: 10px; min-width: 0; }
 .co-demo-note { margin: 0; padding: 18px 20px; border-radius: 14px; background: #fffdf9; border: 1px solid var(--co-line); color: var(--co-ink-soft); line-height: 1.7; }
 
 /* 顶部：模板切换 + 重新开始 */
@@ -1431,6 +1804,10 @@ onBeforeRouteLeave(() => {
 .co-tab.is-active .co-tab-text strong { color: #33271e; }
 .co-tab-text small { font-size: 10.5px; line-height: 1.3; color: #8a7868; white-space: nowrap; }
 .co-top-side { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.co-stash { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; font-size: 11px; line-height: 1.45; color: #7b6a59; letter-spacing: .015em; }
+.co-stash::before { content: ""; flex: none; width: 5px; height: 5px; border-radius: 50%; background: #8aa387; }
+.co-stash.is-warn { color: #8c3524; }
+.co-stash.is-warn::before { background: #c2674b; }
 .co-ghost { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(213, 193, 169, .85); background: rgba(255, 252, 246, .58); color: #5c4a3b; font-size: 12px; font-weight: 500; letter-spacing: .02em; cursor: pointer; transition: background .18s ease, border-color .18s ease, color .18s ease, transform .12s ease; }
 .co-ghost:hover:not(:disabled) { background: #fffdf9; border-color: #cfb596; color: #3c2c1f; }
 .co-ghost:active:not(:disabled) { transform: translateY(1px); }
@@ -1459,7 +1836,10 @@ onBeforeRouteLeave(() => {
 .co-ai-mark { width: 25px; height: 25px; border-radius: 50%; flex: none; display: grid; place-items: center; margin-top: 1px; background: #f3e4d2; border: 1px solid #ecd3bb; color: var(--co-accent-deep); font-family: var(--serif); font-size: 12px; font-weight: 700; }
 .co-msg-body { min-width: 0; flex: 1; }
 .co-msg-name { margin: 0 0 3px; font-size: 11px; font-weight: 500; letter-spacing: .04em; color: #917e6d; }
-.co-ai-text { margin: 0; font-family: var(--serif); font-size: 16px; font-weight: 500; line-height: 1.78; letter-spacing: .005em; color: #33281f; overflow-wrap: anywhere; white-space: pre-wrap; }
+.co-ai-text { margin: 0; font-family: var(--serif); font-size: 16px; font-weight: 500; line-height: 1.78; letter-spacing: .005em; color: #33281f; overflow-wrap: anywhere; white-space: normal; }
+.co-ai-text :deep(p) { margin: 0 0 .65em; }
+.co-ai-text :deep(strong) { color: #33281f; font-weight: 700; }
+.co-msg-source { margin: 5px 0 0; font-size: 10.5px; line-height: 1.5; color: #948373; letter-spacing: .02em; }
 .co-msg-user { justify-content: flex-end; }
 .co-user-bubble { margin: 0; max-width: 88%; padding: 9px 14px; border-radius: 16px 16px 5px 16px; background: #f2e5d5; border: 1px solid #ead8c3; color: #3b2e24; font-size: 13.5px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55); }
 .co-chat-note { margin: 0; align-self: center; padding: 5px 12px; border-radius: 999px; background: var(--co-sage-soft); border: 1px solid #d3e4d6; color: var(--co-sage-deep); font-size: 11.5px; line-height: 1.5; text-align: center; }
@@ -1688,9 +2068,11 @@ onBeforeRouteLeave(() => {
   .co-preview { min-height: 520px; }
 }
 @media (max-width: 520px) {
+  .co-dialogue { min-height: 416px; }
   .co-pane-head { padding-left: 16px; padding-right: 16px; }
-  .co-chat { padding-left: 16px; padding-right: 16px; }
-  .co-chips { padding-left: 16px; padding-right: 16px; }
+  .co-chat { padding: 6px 16px 8px; }
+  .co-chips { padding: 6px 16px; gap: 5px; }
+  .co-chip { padding-top: 6px; padding-bottom: 6px; }
   .co-composer { margin-left: 12px; margin-right: 12px; }
   .co-composer-hint { padding-left: 16px; padding-right: 16px; }
   .co-paper { padding: 18px 16px 22px; }

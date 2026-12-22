@@ -9469,6 +9469,7 @@
         "summary": "Logout"
       },
       "get": {
+        "description": "Guest browsing is a normal state, not a failed sign-in.\n\nMutating endpoints keep requiring a real member session.  Returning a\nsmall 200 guest profile here avoids noisy 401s for anonymous readers\nwhile never exposing member data without a valid session.",
         "operationId": "profile_api_community_session_get",
         "responses": {
           "200": {

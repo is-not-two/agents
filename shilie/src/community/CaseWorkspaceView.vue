@@ -134,7 +134,7 @@ watch(()=>session.logoutEpoch,()=>{clearDrafts();clearPrivate();void load()});
 
 <template>
  <section class="case-workspace" :aria-busy="loading||busy">
-  <nav class="workspace-nav" aria-label="协作导航"><RouterLink v-if="item?.viewer_role==='support'||route.query.from==='support'" :to="{name:'support-access'}">← 返回支持授权</RouterLink><RouterLink v-else :to="{name:'my-participation'}">← 我的协作</RouterLink><RouterLink :to="{name:'help-requests'}">侠道帖广场</RouterLink></nav>
+  <nav class="workspace-nav" aria-label="协作导航"><RouterLink v-if="item?.viewer_role==='support'||route.query.from==='support'" :to="{name:'support-access'}">← 返回支持授权</RouterLink><RouterLink v-else :to="{name:'my-participation'}">← 我的协作</RouterLink><RouterLink :to="{name:'help-requests'}">求助与协作</RouterLink></nav>
   <p v-if="error" class="error" role="alert">{{error}}</p><p v-if="notice" class="notice" role="status">{{notice}}</p>
   <p v-if="attempt&&!busy" class="notice" role="status">上次结果尚未确认。输入已保留，重试会使用原编号，不重复交付或验收。<button class="quiet" type="button" @click="retry">重试确认原操作</button></p>
   <p v-if="loading&&!item" role="status">正在读取协作…</p>

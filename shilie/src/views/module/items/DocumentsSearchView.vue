@@ -39,8 +39,9 @@ async function search() {
       <div class="business-columns"><label>范围<select v-model="scope"><option value="docs">技术文档</option><option value="personal">个人知识</option><option value="planning">规划</option><option value="all">全部</option></select></label>
       <label>方式<select v-model="mode"><option value="text">全文检索</option><option value="vector">向量检索</option></select></label></div>
       <label v-if="supportsNamespace">语料<select v-model="namespace"><option value="">服务器默认</option><option v-for="item in namespaces" :key="item.id" :value="item.id">{{ item.title }}</option></select></label>
+      <p v-if="mode === 'vector'" class="form-hint">向量检索需要加载并重排模型，当前通常要等约 20–30 秒。结果按相似度返回，请结合来源和适用条件判断；如果只是找关键词，可切回全文检索。</p>
       <label class="check-line"><input type="checkbox" v-model="generate" /> 使用模型生成回答</label>
-      <button class="primary" type="submit" :disabled="busy">{{ busy ? "检索中…" : "检索" }}</button>
+      <div class="business-actions"><button class="primary" type="submit" :disabled="busy">{{ busy ? (mode === "vector" ? "向量检索中，约需 20–30 秒…" : "检索中…") : "检索" }}</button></div>
     </form>
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>
     <template v-if="result">

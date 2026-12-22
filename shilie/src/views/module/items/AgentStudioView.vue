@@ -4,6 +4,7 @@ import { isDemo, messageOf, request, send } from "@/api";
 import { saveRecord, segment, type Fields, type Row } from "@/records";
 import WorkflowEditor from "./WorkflowEditor.vue";
 import AgentMemoryPanel from "./AgentMemoryPanel.vue";
+import MarkdownText from "@/components/markdown";
 const DraftProjects = defineAsyncComponent(() => import("./DraftProjectView.vue"));
 type Advanced = { model?: { alias: string; temperature: number | null; max_tokens: number | null };
   budget?: { max_rounds: number | null; max_tool_calls: number | null; max_context_chars: number | null };
@@ -207,9 +208,9 @@ onMounted(() => { if (!isDemo) void action("load"); });
       <article v-if="run" class="business-panel glass"><h2>本次运行</h2><p>状态：{{ run.data.status }}</p>
         <p v-if="run.data.memory_project">记忆项目：{{ run.data.memory_project }} · {{ run.data.memory_refs?.length || 0 }} 条参考
           <template v-for="ref in run.data.memory_refs" :key="ref.id">{{ ref.source_title ? ' · ' + ref.source_title : '' }}</template></p>
-        <p v-if="run.data.result?.answer" class="preserve">{{ run.data.result.answer }}</p>
+        <MarkdownText v-if="run.data.result?.answer" :text="run.data.result.answer" />
         <p v-for="item in run.data.result?.notes" :key="item">{{ item }}</p>
-        <details v-for="[id,item] in output" :key="id"><summary>{{ id }}</summary><p class="preserve">{{ item.answer }}</p></details>
+        <details v-for="[id,item] in output" :key="id"><summary>{{ id }}</summary><MarkdownText compact :text="item.answer || ''" /></details>
         <RouterLink class="secondary" :to="{ path: '/module/runs', query: { run: run.id, kind: run.data.kind } }">
           {{ run.data.status === 'awaiting_confirmation' ? '审阅待确认操作' : '查看运行记录' }}</RouterLink>
       </article>

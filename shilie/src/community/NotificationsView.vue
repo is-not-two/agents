@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import {computed,onUnmounted,ref,watch} from "vue";
 import {useRoute} from "vue-router";
 import {api,CommunityError} from "./api";
@@ -9,7 +9,7 @@ const route=useRoute(),session=useCommunity();
 const items=ref<Notice[]>([]),next=ref<string|null>(null),unread=ref(0),loading=ref(false),busy=ref<string|null>(null),error=ref(""),notice=ref("");
 const attempts=ref(new Map<string,string>());
 let active=true;
-const kindLabels:Record<string,string>={selected:"已选定帮助者",agreement_accepted:"双方确认约定",message_sent:"新的协作消息",delivery_submitted:"帮助者提交了交付版本",revision_requested:"作者提出了约定内修改",delivery_accepted:"验收已确认",termination_requested:"对方提出共同终止",termination_confirm:"对方确认终止",termination_reject:"对方拒绝终止请求，继续协作",termination_withdraw:"对方撤回终止请求",dispute_opened:"协作进入争议处理",dispute_resume:"争议已处置：恢复协作",dispute_cancel:"争议已处置：结束协作",apply:"有人申请了你的侠道帖",update_application:"申请人更新了申请",withdraw:"申请人撤回了申请",review:"侠道帖审核结果已出",close:"侠道帖已关闭",};
+const kindLabels:Record<string,string>={selected:"已选定帮助者",agreement_accepted:"双方确认约定",message_sent:"新的协作消息",delivery_submitted:"帮助者提交了交付版本",revision_requested:"作者提出了约定内修改",delivery_accepted:"验收已确认",termination_requested:"对方提出共同终止",termination_confirm:"对方确认终止",termination_reject:"对方拒绝终止请求，继续协作",termination_withdraw:"对方撤回终止请求",dispute_opened:"协作进入争议处理",dispute_resume:"争议已处置：恢复协作",dispute_cancel:"争议已处置：结束协作",apply:"有人申请了你的求助或协作",update_application:"申请人更新了申请",withdraw:"申请人撤回了申请",review:"求助或协作的审核结果已出",close:"求助或协作已关闭",};
 const label=(kind:string)=>kindLabels[kind]||kind;
 const member=computed(()=>session.status==="member");
 function fail(e:unknown){error.value=e instanceof Error?e.message:"暂时无法读取通知，请重试。";if(e instanceof CommunityError&&(e.status===401||e.code==="identity_changed"))void session.restore()}
@@ -47,13 +47,13 @@ onUnmounted(()=>{active=false});
   <p v-if="!member" class="muted">登录交流区后可查看与自己有关的通知；通知只包含你参与的协作。</p>
   <template v-else>
    <p v-if="loading&&!items.length" role="status">正在读取通知…</p>
-   <p v-else-if="!items.length" class="muted">暂时没有通知。有人申请你的侠道帖、审核结果出来、对方发消息或交付时，这里会出现提醒。</p>
+   <p v-else-if="!items.length" class="muted">暂时没有通知。有人申请你的求助或协作、审核结果出来、对方发消息或交付时，这里会出现提醒。</p>
    <ul v-else class="notice-list" aria-live="polite">
     <li v-for="row in items" :key="row.id" :class="{unread:!row.read_at}">
      <p><strong>{{label(row.kind)}}</strong><span v-if="!row.read_at" class="pill">未读</span><span class="muted"> · {{date(row.created_at)}}</span></p>
      <PlainText v-if="row.reason" :text="row.reason" />
-     <p class="muted">{{row.case_id?'协作':'侠道帖'}}：{{row.title}} · 当前状态：{{row.case_state}}</p>
-     <p><RouterLink v-if="row.case_id" class="quiet" :to="{name:'case-detail',params:{id:row.case_id}}">打开私有协作</RouterLink><RouterLink v-else class="quiet" :to="{name:'help-detail',params:{id:row.request_id}}">打开侠道帖</RouterLink>
+     <p class="muted">{{row.case_id?'协作':'求助与协作'}}：{{row.title}} · 当前状态：{{row.case_state}}</p>
+     <p><RouterLink v-if="row.case_id" class="quiet" :to="{name:'case-detail',params:{id:row.case_id}}">打开私有协作</RouterLink><RouterLink v-else class="quiet" :to="{name:'help-detail',params:{id:row.request_id}}">打开求助与协作</RouterLink>
       <button v-if="!row.read_at" type="button" class="quiet" :disabled="busy===row.id" @click="markRead(row)">{{busy===row.id?"正在标记…":"标记已读"}}</button></p>
     </li>
    </ul>

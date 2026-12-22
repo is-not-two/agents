@@ -5,6 +5,7 @@ import { messageOf, request } from "@/api";
 import { archiveRecord, dateText, getHistory, publicLink, restoreRecord, type Row } from "@/records";
 import RecordEditor from "./RecordEditor.vue";
 import type { RecordSpec } from "./record-specs";
+import MarkdownText from "@/components/markdown";
 
 const props = defineProps<{ moduleId: string; id: string; trash: boolean; spec: RecordSpec }>();
 const router = useRouter();
@@ -52,6 +53,7 @@ onMounted(load);
         <template v-for="field in spec.fields.filter(f => f.key !== 'title' && row?.data[f.key])" :key="field.key">
           <dt>{{ field.label }}</dt>
           <dd v-if="field.type === 'url' && publicLink(row.data[field.key])"><a :href="publicLink(row.data[field.key])" target="_blank" rel="noopener noreferrer">{{ row.data[field.key] }}</a></dd>
+          <dd v-else-if="field.type === 'long'"><MarkdownText :text="String(row.data[field.key] ?? '')" /></dd>
           <dd v-else class="preserve">{{ Array.isArray(row.data[field.key]) ? (row.data[field.key] as unknown[]).join("、") : row.data[field.key] }}</dd>
         </template>
       </dl>
@@ -59,8 +61,8 @@ onMounted(load);
     <p v-else-if="!loading && !error" role="status">这个条目不存在，或已移动到回收站。</p>
     <RecordEditor v-if="editing && row" :spec="spec" :row="row" @saved="updated" @cancel="editing = false" />
     <section v-if="historyOpen && row" class="business-panel glass"><h2>版本历史</h2>
-      <ul class="simple-list"><li v-for="old in history" :key="old.version"><span>第 {{ old.version }} 版 · {{ dateText(old.updated_at) }}</span>
-        <details v-if="old.data"><summary>查看内容</summary><p class="preserve">{{ old.data.content || old.data.note || old.data.jd_text || old.data.title }}</p></details>
+      <ul class="simple-list"><li v-for="old in history" :key="old.version"><span>第 {{ old.version }} 版 · {{ dateText(old.updated_at ?? old.created_at) }}</span>
+        <details v-if="old.data"><summary>查看内容</summary><MarkdownText compact :text="String(old.data.content || old.data.note || old.data.jd_text || old.data.title || '')" /></details>
         <button v-if="!old.deleted && old.version !== row.version" type="button" class="secondary" :disabled="busy" @click="action('restore', old.version)">恢复此版本</button></li></ul>
     </section>
   </section>

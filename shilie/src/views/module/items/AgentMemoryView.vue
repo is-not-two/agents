@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { isDemo, messageOf, request, send } from "@/api";
 import { segment, type Row } from "@/records";
+import MarkdownText from "@/components/markdown";
 type Agent = Row<{ title: string; memory?: { scope: string } }>;
 type Memory = Row<{ state: string; content: string; agent_version: number }>;
 const agents = ref<Agent[]>([]), memory = ref<Memory[]>([]), id = ref(""), scope = ref("none"), content = ref("");
@@ -62,21 +63,24 @@ onMounted(load);
     <template v-else>
       <div class="business-form glass"><label>选择 Agent<select :value="id" :disabled="busy" @change="pick">
         <option v-for="row in agents" :key="row.id" :value="row.id">{{ row.data.title }}</option></select></label>
-        <button type="button" class="secondary" :disabled="busy" @click="load">刷新记忆</button></div>
+        <div class="business-actions"><button type="button" class="secondary" :disabled="busy" @click="load">刷新记忆</button></div></div>
       <p v-if="error" role="alert" class="form-error">{{ error }}</p><p v-if="note" role="status">{{ note }}</p>
       <template v-if="agent">
         <form class="business-form glass" @submit.prevent="saveScope">
           <label>记忆范围<select v-model="scope"><option value="none">不复用</option><option value="session">仅当前会话</option>
             <option value="persistent">已确认的长期记忆与会话</option></select></label>
-          <button class="secondary" :disabled="busy || scope === (agent.data.memory?.scope || 'none')">保存范围</button>
+          <p class="form-hint">范围决定 Agent 能否复用记忆：“仅当前会话”随会话结束失效；只有开启长期记忆后，下方候选才可提交和确认。</p>
+          <div class="business-actions"><button class="secondary" :disabled="busy || scope === (agent.data.memory?.scope || 'none')">保存范围</button></div>
         </form>
         <form class="business-form glass" @submit.prevent="propose">
           <h2>记忆候选</h2><p>只有逐条确认后才会被此 Agent 使用；遗忘停止未来引用，但不会物理擦除审计历史。</p>
-          <label>拟记住的内容<textarea v-model="content" rows="3" maxlength="2000" required /></label>
-          <button class="primary" :disabled="busy || agent.data.memory?.scope !== 'persistent'">提交候选（未生效）</button>
+          <label>拟记住的内容<textarea v-model="content" rows="3" maxlength="2000" required placeholder="例如：我习惯先看结论，再看依据；回答时请尽量简短。" /></label>
+          <p v-if="agent.data.memory?.scope !== 'persistent'" class="form-hint">先将记忆范围保存为“已确认的长期记忆与会话”，再提交候选。</p>
+          <div class="business-actions"><button class="primary" :disabled="busy || agent.data.memory?.scope !== 'persistent'">提交候选（未生效）</button></div>
         </form>
+        <p v-if="!memory.length" class="empty-note">这个 Agent 还没有记忆条目。确认长期记忆范围后，可以在上方提交第一条候选。</p>
         <article v-for="row in memory" :key="row.id" class="business-panel glass">
-          <h2>{{ states[row.data.state] || row.data.state }}</h2><p class="preserve">{{ row.data.content }}</p>
+          <h2>{{ states[row.data.state] || row.data.state }}</h2><MarkdownText compact :text="row.data.content" />
           <div v-if="row.data.state === 'pending'" class="business-actions">
             <button type="button" class="primary" :disabled="busy || agent.data.memory?.scope !== 'persistent' || agent.version !== row.data.agent_version"
               @click="decide(row,'confirm')">确认长期记忆</button>

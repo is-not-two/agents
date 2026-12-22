@@ -6,6 +6,7 @@ export interface Row<T extends Fields = Fields> {
   kind: string;
   version: number;
   data: T;
+  created_at?: string;
   updated_at?: string;
   deleted?: boolean;
 }

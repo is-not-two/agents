@@ -26,3 +26,17 @@ main{min-width:0}.breadcrumbs{display:flex;gap:10px;font-size:14px;color:#8c7c7e
 .notice-list p{margin:0}
 .pill{display:inline-block;margin-left:8px;font-size:12px;font-weight:600;border:1px solid var(--accent);border-radius:999px;padding:1px 8px;color:var(--accent)}
 @media(max-width:680px){.notice-list li{padding:16px 2px}.notice-list li.unread{padding-left:12px}}
+
+/* Guests browse publicly. Entry to writing/moderation is an explicit owner action. */
+.account>#sessionStatus{line-height:1.5}
+.account>.quiet{white-space:nowrap;flex:none}
+.account>.login{flex:none}
+.account>.login>summary{list-style:none;padding:8px 0;white-space:nowrap}
+.account>.login>summary::-webkit-details-marker{display:none}
+@media(max-width:680px){
+ .account{flex-wrap:wrap;justify-content:flex-start;gap:8px 10px}
+ .account>#sessionStatus{flex:1 1 auto}
+ aside nav{display:flex;flex-wrap:wrap;overflow-x:visible;gap:0 2px}
+ aside nav a{padding:10px 11px;font-size:16px}
+ .community-wait{padding:28px 0 34px}
+}

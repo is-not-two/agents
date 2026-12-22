@@ -40,6 +40,8 @@ export const useAuth = defineStore("auth", () => {
   async function logout() {
     if (isDemo) sessionStorage.removeItem(DEMO_SESSION);
     else await request("session", { method: "DELETE" });
+    // 主动退出时同时清掉 AI 共创留在本机的未保存草稿，避免下一位使用者看到。
+    try { localStorage.removeItem("shilie.cocreate.draft.v1"); } catch { /* storage blocked */ }
     if (session.value) session.value = { ...session.value, authenticated: false };
     currentUser.value = "";
   }

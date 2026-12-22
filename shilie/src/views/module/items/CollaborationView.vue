@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { isDemo, messageOf, request, send } from "@/api";
 import { dateText, segment, type Row } from "@/records";
+import MarkdownText from "@/components/markdown";
 type Agent = Row<{ title: string; generate: boolean; scopes: string[]; tool_ids: string[]; handoffs?: { allowed: string[] } }>;
 type Step = { assignee: string; input: string; expected: string };
 type Call = { function?: { arguments?: string } };
@@ -13,9 +14,12 @@ const profile = ref<Agent[]>([]), runs = ref<Run[]>([]), current = ref<Run>(), o
 const setup = ref<{ enabled: boolean; max_plan_steps: number }>(), model = ref(false), target = ref(""), steps = ref<Step[]>([]);
 const busy = ref(false), error = ref(""), note = ref("");
 const leader = computed(() => profile.value.find(row => row.id === owner.value));
-const peers = computed(() => profile.value.filter(row => row.id !== owner.value && leader.value?.data.handoffs?.allowed.includes(row.id)));
+const colleagues = computed(() => profile.value.filter(row => row.id !== owner.value));
+const peers = computed(() => colleagues.value.filter(row => leader.value?.data.handoffs?.allowed.includes(row.id)));
 const histories = computed(() => runs.value.filter(row => row.data.workflow_id === "agent:" + owner.value));
 const terminal = computed(() => ["completed","fallback","failed"].includes(current.value?.data.status || ""));
+const statusLabels: Record<string, string> = { awaiting_confirmation: "等待确认", confirmed: "计划已确认", running: "执行中",
+  completed: "已完成", fallback: "降级完成", failed: "失败", aborted: "已终止" };
 const plan = computed<Step[]>(() => {
   const row = current.value;
   if (!row) return [];
@@ -108,22 +112,27 @@ onMounted(load);
       <p v-if="error" role="alert" class="form-error">{{ error }}</p><p v-if="note" role="status">{{ note }}</p>
       <div class="business-form glass"><label>负责人<select :value="owner" :disabled="busy" @change="pick">
         <option v-for="agent in profile" :key="agent.id" :value="agent.id">{{ agent.data.title }}</option></select></label>
-        <p>批准计划不等于批准 Worker 写操作。失联后先刷新，不要盲目重发。</p>
-        <p v-if="!setup?.enabled">模型协作未启用；人工建计划和批准不调用模型。</p>
+        <p class="form-hint">先选择负责的 Agent。批准计划只代表同意协作安排，不代表批准 Worker 的写操作；状态不明时先刷新，不要盲目重发。</p>
+        <p v-if="!setup?.enabled" class="form-hint">当前未启用模型协作；仍可创建人工计划并逐步批准，不调用模型。</p>
       </div>
       <template v-if="leader">
         <form class="business-form glass" @submit.prevent="saveWorkers">
           <h2>交接白名单</h2>
-          <label v-for="agent in profile.filter(item => item.id !== owner)" :key="agent.id" class="check-line">
+          <p class="form-hint">勾选允许交接任务的 Agent。这里只决定协作对象，不授予工具权限，也不会立即派发任务。</p>
+          <p v-if="!colleagues.length" class="empty-note">目前只有这一个 Agent，暂无可交接对象。先到「Agent 工作室」新建另一个 Agent，再来配置白名单。</p>
+          <label v-for="agent in colleagues" :key="agent.id" class="check-line">
             <input type="checkbox" v-model="workers" :value="agent.id" :disabled="busy" /> {{ agent.data.title }} · {{ agent.data.scopes.join('/') }} · 工具：{{ agent.data.tool_ids.join('、') || '无' }}</label>
-          <button class="secondary" :disabled="busy">保存交接白名单</button>
+          <div class="business-actions"><button class="secondary" :disabled="busy">保存交接白名单</button></div>
         </form>
         <form class="business-form glass" @submit.prevent="create(false)">
-          <h2>新建协作计划</h2><label>协作任务<textarea v-model="target" rows="3" maxlength="4000" required /></label>
-          <fieldset v-for="(step,index) in steps" :key="index" class="business-form"><legend>步骤 {{ index + 1 }}</legend>
+          <h2>新建协作计划</h2>
+          <p class="form-hint">先写清协作目标，再按步骤指定由谁、根据什么输入、产出什么结果。</p>
+          <label>协作任务<textarea v-model="target" rows="3" maxlength="4000" required placeholder="例如：整理本周面试复盘，并让另一位 Agent 核对后给出三条改进建议" /></label>
+          <p v-if="!peers.length" class="empty-note">当前没有可交接的协作 Agent。请先新建另一个 Agent，并在上方把它加入交接白名单。</p>
+          <fieldset v-for="(step,index) in steps" :key="index"><legend>步骤 {{ index + 1 }}</legend>
             <label>执行 Agent<select v-model="step.assignee"><option v-for="agent in peers" :key="agent.id" :value="agent.id">{{ agent.data.title }}</option></select></label>
-            <label>输入<textarea v-model="step.input" maxlength="4000" required rows="2" /></label>
-            <label>预期产物<input v-model="step.expected" maxlength="1000" required /></label>
+            <label>输入<textarea v-model="step.input" maxlength="4000" required rows="2" placeholder="这一步让执行 Agent 具体做什么？" /></label>
+            <label>预期产物<input v-model="step.expected" maxlength="1000" required placeholder="例如：三条带来源的改进建议" /></label>
             <button class="secondary" type="button" @click="steps.splice(index,1)">移除此步骤</button>
           </fieldset>
           <div class="business-actions">
@@ -137,7 +146,7 @@ onMounted(load);
           <option value="">请选择</option><option v-for="row in histories" :key="row.id" :value="row.id">{{ row.data.title }} · {{ dateText(row.data.started_at) }}</option></select></label></div>
       </template>
       <article v-if="current" class="business-panel glass">
-        <h2>{{ current.data.title }}</h2><p>{{ current.data.status }} · {{ current.data.shared_state.phase }} · v{{ current.version }}</p>
+        <h2>{{ current.data.title }}</h2><p class="muted">{{ statusLabels[current.data.status] || current.data.status }} · {{ current.data.shared_state.phase }} · v{{ current.version }}</p>
         <ol v-if="plan.length"><li v-for="(step,i) in plan" :key="i">
           <strong>{{ profile.find(row => row.id === step.assignee)?.data.title || step.assignee }}</strong>
           <p class="preserve">{{ step.input }}</p><p>预期：{{ step.expected }}</p></li></ol>
@@ -153,8 +162,8 @@ onMounted(load);
         </div>
         <button v-if="!terminal" class="secondary" type="button" :disabled="busy" @click="decide('abort')">核对后终止，不重试</button>
         <h3>实际产物</h3><p v-if="!current.data.shared_state.board?.length">暂无 Worker 产物。</p>
-        <details v-for="(item,i) in current.data.shared_state.board" :key="i"><summary>步骤 {{ item.step + 1 }} · {{ item.status }}</summary><p class="preserve">{{ item.content }}</p></details>
-        <p v-if="current.data.result?.answer" class="preserve">{{ current.data.result.answer }}</p>
+        <details v-for="(item,i) in current.data.shared_state.board" :key="i"><summary>步骤 {{ item.step + 1 }} · {{ item.status }}</summary><MarkdownText compact :text="item.content || ''" /></details>
+        <MarkdownText v-if="current.data.result?.answer" :text="current.data.result.answer" />
         <ul><li v-for="(item,i) in current.data.result?.notes" :key="i">{{ item }}</li></ul>
         <details><summary>协作审计</summary><pre class="preserve">{{ JSON.stringify({ state: current.data.shared_state, trace: current.data.trace }, null, 2) }}</pre></details>
       </article>

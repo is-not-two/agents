@@ -49,7 +49,7 @@ async function publish(){
  if(!attempt.value){
   if(!reason.value.trim()){error.value='请填写本次修改的原因。';return}
   if(version.value===current.value.policy.version){error.value='发布必须填写未使用过的新版本号。';return}
-  if(!confirm(rows.value.length?'发布后新提问、回复和侠道帖会按这套规则检查。确认发布？':'当前没有任何关键词规则，发布会停用关键词拦截。确认发布？'))return;
+  if(!confirm(rows.value.length?'发布后新提问、回复和求助协作会按这套规则检查。确认发布？':'当前没有任何关键词规则，发布会停用关键词拦截。确认发布？'))return;
   attempt.value={request_id:crypto.randomUUID(),expected_revision:current.value.revision,expected_digest:current.value.digest,policy:policy(),reason:reason.value.trim()};
  }
  const seq=generation,who=identity.value;busy.value=true;error.value='';notice.value='';

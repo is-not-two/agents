@@ -97,15 +97,22 @@ onMounted(load);
       <template v-if="tab === 'grants'">
         <form class="business-form glass" @submit.prevent="saveGrants">
           <label>选择 Agent<select v-model="id" :disabled="busy" @change="fill"><option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agent.data.title }}</option></select></label>
+          <p class="form-hint">勾选这个 Agent 可以使用的工具、技能和 MCP 服务，再保存授权。保存只更新权限，不会立即执行任何操作。</p>
           <fieldset v-if="current"><legend>工具</legend>
+            <p v-if="!tools.length && !discovery.length" class="empty-note">当前没有可用的工具。</p>
             <label v-for="tool in [...tools, ...discovery]" :key="tool.name" class="check-line"><input v-model="grants.tool_ids" type="checkbox" :value="tool.name" />
-              {{ tool.name }} · {{ tool.description }}</label></fieldset>
-          <fieldset v-if="current"><legend>技能</legend><label v-for="skill in skills" :key="skill.name" class="check-line">
-            <input v-model="grants.skill_ids" type="checkbox" :value="skill.name" /> {{ skill.name }} · {{ skill.description }}</label></fieldset>
-          <fieldset v-if="current"><legend>MCP 服务</legend><label v-for="server in servers" :key="server.id" class="check-line">
-            <input v-model="grants.mcp_server_ids" type="checkbox" :value="server.id" :disabled="(!server.trusted || !server.enabled) && !grants.mcp_server_ids.includes(server.id)" />
-            {{ server.id }} · {{ server.enabled && server.trusted ? '已信任' : '不可用' }}</label></fieldset>
-          <button class="primary" :disabled="busy || !current">保存授权</button>
+              <span><strong>{{ tool.name }}</strong><small>{{ tool.description || '暂无说明' }}</small></span></label></fieldset>
+          <fieldset v-if="current"><legend>技能</legend>
+            <p v-if="!skills.length" class="empty-note">还没有安装技能。可以切到「技能目录」新建 SKILL.md 或从 GitHub 导入。</p>
+            <label v-for="skill in skills" :key="skill.name" class="check-line">
+              <input v-model="grants.skill_ids" type="checkbox" :value="skill.name" />
+              <span><strong>{{ skill.name }}</strong><small>{{ skill.description || '暂无说明' }}</small></span></label></fieldset>
+          <fieldset v-if="current"><legend>MCP 服务</legend>
+            <p v-if="!servers.length" class="empty-note">还没有登记 MCP 服务。可在「MCP 服务」页查看或测试已配置的服务。</p>
+            <label v-for="server in servers" :key="server.id" class="check-line">
+              <input v-model="grants.mcp_server_ids" type="checkbox" :value="server.id" :disabled="(!server.trusted || !server.enabled) && !grants.mcp_server_ids.includes(server.id)" />
+              <span><strong>{{ server.id }}</strong><small>{{ server.transport }} · {{ server.enabled && server.trusted ? '已信任，可使用' : '未启用或未信任' }}</small></span></label></fieldset>
+          <div class="business-actions"><button class="primary" :disabled="busy || !current">保存授权</button></div>
         </form>
       </template>
       <template v-else-if="tab === 'skills'">
@@ -119,8 +126,9 @@ onMounted(load);
           <button class="primary" :disabled="busy">保存技能</button>
         </form>
         <form class="business-form glass" @submit.prevent="fetchPreview"><h2>从 GitHub 导入</h2>
-          <label>公开仓库地址<input v-model="repository" type="url" maxlength="2048" required /></label>
-          <label>分支或标签<input v-model="branch" maxlength="101" /></label><button class="secondary" :disabled="busy">读取技能预览</button></form>
+          <p class="form-hint">只读取仓库里的 SKILL.md 文本供你核对，不会运行仓库中的代码；导入后也不会自动授权给 Agent。</p>
+          <label>公开仓库地址<input v-model="repository" type="url" maxlength="2048" required placeholder="https://github.com/owner/repo" /></label>
+          <label>分支或标签<input v-model="branch" maxlength="101" placeholder="留空读取默认分支；也可填 main 或 v1.0.0" /></label><div class="business-actions"><button class="secondary" :disabled="busy">读取技能预览</button></div></form>
         <div v-if="preview" class="business-panel glass"><h2>导入预览</h2><p>提交：{{ preview.commit }}</p>
           <ul><li v-for="(message,i) in preview.warnings" :key="i">{{ message }}</li></ul>
           <article v-for="skill in preview.skills" :key="skill.name"><details><summary>{{ skill.name }} · {{ skill.repository_path }}</summary>
@@ -128,8 +136,8 @@ onMounted(load);
           <button type="button" class="primary" :disabled="busy || !chosen.length" @click="importSelected">确认导入选中技能</button></div>
       </template>
       <template v-else>
-        <button type="button" class="secondary" :disabled="busy" @click="discover()">读取已信任服务工具</button>
-        <p v-if="!servers.length">尚无服务端登记的 MCP 服务。</p>
+        <div class="business-actions"><button type="button" class="secondary" :disabled="busy" @click="discover()">读取已信任服务工具</button></div>
+        <p v-if="!servers.length" class="empty-note">尚无服务端登记的 MCP 服务。当前无法在这里测试或使用 MCP 工具。</p>
         <article v-for="server in servers" :key="server.id" class="business-panel glass">
           <h2>{{ server.id }}</h2><p>{{ server.transport }} · {{ server.enabled && server.trusted ? '已信任' : '未启用或未信任' }}</p>
           <button class="secondary" type="button" :disabled="busy || !server.enabled || !server.trusted" @click="discover(server)">测试连接</button>

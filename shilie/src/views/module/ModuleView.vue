@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent } from "vue";
 import { useRoute } from "vue-router";
+import { ArrowUpRight } from "lucide-vue-next";
 import { childModules, findModule } from "@/views/category/categories.config";
 import EmptyState from "@/components/EmptyState.vue";
 import { specs } from "./items/record-specs";
@@ -36,7 +37,16 @@ const MarkdownImport = defineAsyncComponent(() => import("./items/MarkdownImport
 const Diagnostics = defineAsyncComponent(() => import("./items/DiagnosticsView.vue"));
 const JobPreparation = defineAsyncComponent(() => import("./items/JobPreparationView.vue"));
 const BossSync = defineAsyncComponent(() => import("./items/JobBossSyncView.vue"));
-const jobTables = ["jobs", "resumes", "company-capabilities", "job-insights", "job-weekly"].map(id => findModule(id)!.module);
+const jobTableDescriptions: Record<string, string> = {
+  jobs: "按公司查看所有投递，推进状态并筛选待跟进。",
+  resumes: "上传并解析简历，管理版本、查看正文、对照岗位要求。",
+  "company-capabilities": "把招聘要求拆成能力项，形成可逐条核对的能力清单。",
+  "job-insights": "对照岗位要求与已有经历，标记证据和待补项。",
+  "job-weekly": "查看每周投递、面试、复习与待跟进的统计。",
+};
+const jobTables = ["jobs", "resumes", "company-capabilities", "job-insights", "job-weekly"].map(id => ({
+  ...findModule(id)!.module, description: jobTableDescriptions[id] || "",
+}));
 </script>
 
 <template>
@@ -68,9 +78,16 @@ const jobTables = ["jobs", "resumes", "company-capabilities", "job-insights", "j
       <JobPreparation v-else-if="found.module.id === 'job-prep' || found.module.id === 'job-resume-ai'" :key="route.fullPath"
         :initial-lead="typeof route.query.lead === 'string' ? route.query.lead : undefined" :optimize-only="found.module.id === 'job-resume-ai'" />
       <BossSync v-else-if="found.module.id === 'job-boss-sync'" />
-      <nav v-else-if="found.module.id === 'job-tables'" class="business-actions" aria-label="求职单表入口">
-        <RouterLink v-for="entry in jobTables" :key="entry.id" class="secondary" :to="'/module/' + entry.id">{{ entry.name }}</RouterLink>
-      </nav>
+      <section v-else-if="found.module.id === 'job-tables'" class="business-panel glass job-tables-hub" aria-label="求职单表入口">
+        <h2>选择要管理的表</h2>
+        <p class="job-tables-lead">每种记录单独维护、单独保留版本。选择一张表开始，修改或删除某一类记录不会覆盖其他表。</p>
+        <div class="module-grid job-tables-grid">
+          <RouterLink v-for="entry in jobTables" :key="entry.id" class="module-card job-table-card" :to="'/module/' + entry.id">
+            <div><h3>{{ entry.name }}</h3><p>{{ entry.description }}</p></div>
+            <ArrowUpRight :size="18" aria-hidden="true" />
+          </RouterLink>
+        </div>
+      </section>
       <Backup v-else-if="found.module.id === 'backup'" />
       <Learning v-else-if="found.module.id === 'learning'" />
       <Evaluation v-else-if="found.module.id === 'evaluation'" />
@@ -90,3 +107,14 @@ const jobTables = ["jobs", "resumes", "company-capabilities", "job-insights", "j
     <EmptyState v-else title="找不到这个模块" description="可以返回工作台重新选择。"><RouterLink to="/workspace">回到工作台</RouterLink></EmptyState>
   </div>
 </template>
+
+<style scoped>
+.job-tables-hub { display: grid; gap: 14px; }
+.job-tables-lead { max-width: 760px; color: var(--muted); line-height: 1.75; }
+.job-tables-grid { grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); margin-top: 4px; }
+.job-table-card { align-items: flex-start; min-height: 126px; padding: 19px 20px; border: 1px solid var(--edge); border-radius: 15px; background: color-mix(in srgb, var(--solid) 72%, transparent); transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease; }
+.job-table-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--edge)); box-shadow: 0 12px 26px -18px rgba(92, 49, 35, .35); }
+.job-table-card h3 { margin: 0; font: 700 21px/1.35 var(--serif); }
+.job-table-card p { margin: 7px 0 0; font-size: 14px; line-height: 1.7; color: var(--muted); }
+.job-table-card svg { margin-top: 3px; flex: none; color: var(--accent-ink); }
+</style>

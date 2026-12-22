@@ -164,7 +164,17 @@ def create_router(transaction: Callable, *, public_origin: str, session_seconds:
 
     @router.get("/session")
     def profile(request: Request,response: Response) -> dict:
-        key=session(request)
+        """Guest browsing is a normal state, not a failed sign-in.
+
+        Mutating endpoints keep requiring a real member session.  Returning a
+        small 200 guest profile here avoids noisy 401s for anonymous readers
+        while never exposing member data without a valid session.
+        """
+        response.headers["Cache-Control"]="no-store"
+        token=request.cookies.get(COOKIE,"")
+        if len(token)!=43:
+            return {"authenticated":False,"member":None}
+        key=digest(token)
         with transaction() as cur:
             cur.execute("""SELECT m.display_name,m.role,m.id AS member_id,(m.subject='system:workspace-owner') AS workspace_owner,
                 CASE WHEN m.role='member' AND m.subject='invited:'||m.id::text THEN m.id END AS recovery_id
@@ -172,8 +182,9 @@ def create_router(transaction: Callable, *, public_origin: str, session_seconds:
                 WHERE s.token_digest=%s AND s.expires_at>now()""",(key,))
             member=cur.fetchone()
         if not member:
-            raise HTTPException(401,"请登录交流区")
-        response.headers["Cache-Control"]="no-store"
+            return {"authenticated":False,"member":None}
+        if member["workspace_owner"] and (owner_authorized is None or not owner_authorized(request)):
+            return {"authenticated":False,"member":None}
         return {"authenticated":True,"member":member}
 
     @router.post("/workspace-session",status_code=201)
@@ -829,7 +840,6 @@ def create_router(transaction: Callable, *, public_origin: str, session_seconds:
             interval = max(1, int(explore_context.config.env("MEMBER_QUEUE_SECONDS", "3")))
             member_workers.append(lambda: process_queue(transaction, handlers[0], interval))
     return router
-
 
 
 

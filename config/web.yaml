@@ -38,9 +38,10 @@ web:
   # AI 共创：每轮调用一次模型更新草稿；确认前不落库，心愿保存走私密接口。
   cocreate:
     max_tokens: 1200
-    # 平行人生一次生成三条路线，输出量约为普通模板两倍。
+    # 平行人生一次生成三条路线；真实实测 2600 会偶发 JSON 截断/缺 reply，
+    # 4096 给推理与完整三路线留出余量（仍须通过 JSON 校验，失败不改草稿）。
     judge_max_tokens: 4096
-    parallel_max_tokens: 2600
+    parallel_max_tokens: 4096
     # 真实实测：三路线生成单次耗时约 37–40s+，40s 超时两次重试共 80s 后失败。
     parallel_timeout_seconds: 100
     timeout_seconds: 40

@@ -168,8 +168,10 @@ class ModelConnection:
         if "revision" in payload and payload["revision"] != current["revision"]:
             raise VersionConflict("模型连接已被更新，请重新加载后再测试")
         config = self.prepare(payload, current)
+        # 推理模型会先消耗 token 输出 reasoning_content；64 足够让 v4.1-flash
+        # 这类模型同时产出最终短回复，避免把可用连接误判为格式错误。
         body = {"model": config["model"], "messages": [{"role": "user", "content": "Reply OK."}],
-                "max_tokens": 8, "stream": False}
+                "max_tokens": 64, "stream": False}
         # MiMo V2.6 defaults to reasoning; an 8-token probe may never emit text.
         host = (urlsplit(config["base_url"]).hostname or "").lower()
         if (host == "api.xiaomimimo.com" or host.startswith("token-plan-")
@@ -177,8 +179,14 @@ class ModelConnection:
             body["thinking"] = {"type": "disabled"}
         try:
             envelope = post_chat(config, body, self.test_timeout, DEFAULT_CONTEXT_CHARS)
-            content = envelope["choices"][0]["message"]["content"]
-            if not isinstance(content, str) or not content.strip():
+            message = envelope["choices"][0]["message"]
+            if not isinstance(message, dict):
+                raise TypeError
+            content = message.get("content")
+            reasoning = message.get("reasoning_content")
+            visible = isinstance(content, str) and bool(content.strip())
+            thought = isinstance(reasoning, str) and bool(reasoning.strip())
+            if not (visible or thought):
                 raise ValueError
         except ProviderError as exc:
             messages = {401: "密钥无效或已失效", 403: "此密钥没有访问权限",

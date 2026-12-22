@@ -11,6 +11,7 @@ const route=useRoute(),router=useRouter(),session=useCommunity();
 const citationChanged=ref(false);
 const busy=ref(false),acting=ref(false),error=ref(""),notice=ref(""),search=ref(""),token=ref("");
 const rows=ref<Topic[]>([]),topic=ref<Topic>(),cursor=ref<string|null>(null),mine=ref<Topic[]>([]);
+const publicTipCount=ref<number|null>(null);
 type ReviewRow=Topic&{decision:string;scoreInput:number|undefined;rationale:string;publicRationale:boolean;authorFeedback:string};
 const queue=ref<ReviewRow[]>([]);
 function reviewScanLabel(state:StoredAttachment['scan_state']){
@@ -56,13 +57,16 @@ const clearDepartedDraft=router.afterEach((to,from,failure)=>{
  }
 });
 function unloadDraft(event:BeforeUnloadEvent){if(draftDirty.value||reviewDirty.value||uploadingPosts.value.size||selectedUploadPosts.value.size){event.preventDefault();event.returnValue=""}}
-const titles:Record<string,string>={feed:"工作技巧",write:"分享一个实用方法",edit:"修改并重新送审",mine:"我的投稿",review:"审核工作台",ask:"问 AI",topic:"原帖",questions:"问大家","question-new":"向大家提问","question-detail":"问题详情","question-review":"问题复核","question-reply-review":"回复复核","help-requests":"江湖侠道帖","help-new":"发起免费协作","help-edit":"修改需求","help-detail":"协作需求","case-detail":"私有协作","my-participation":"我的协作与需求","help-review":"需求复核","notifications":"协作通知","admin-members":"成员治理","admin-content-policy":"关键词规则","support-access":"支持授权"};
+const titles:Record<string,string>={feed:"工作技巧",write:"分享一个实用方法",edit:"修改并重新送审",mine:"我的投稿",review:"审核工作台",ask:"问 AI",topic:"原帖",questions:"问大家","question-new":"向大家提问","question-detail":"问题详情","question-review":"问题复核","question-reply-review":"回复复核","help-requests":"求助与协作","help-new":"发起求助或协作","help-edit":"修改需求","help-detail":"帮助详情","case-detail":"私有协作","my-participation":"我的协作与需求","help-review":"需求复核","notifications":"协作通知","admin-members":"成员治理","admin-content-policy":"关键词规则","support-access":"支持授权"};
 const unread=ref(0);
 async function refreshUnread(){
  if(session.status!=="member"){unread.value=0;return}
  try{unread.value=(await api<{unread:number}>("notifications")).unread}catch{/* keep the last count; the page itself reports read errors */}
 }
 const currentQuery=computed(()=>String(route.query.q||""));
+const communityEmpty=computed(()=>name.value==="feed"&&!busy.value&&!error.value&&!currentQuery.value&&publicTipCount.value===0);
+const feedSubtitle=computed(()=>communityEmpty.value?"交流区还在筹备，公开技巧尚未开放。":busy.value&&publicTipCount.value===null?"正在确认公开内容…":"找到一个能照着做的方法，再核对它是否适合你的工作。");
+const guestLocked=computed(()=>(name.value==="mine"||name.value==="review")&&session.status==="guest"&&!session.message);
 const back=computed(()=>({name:"feed",query:currentQuery.value?{q:currentQuery.value}:{}}));
 function link(row:{id?:string;post_id?:string;version?:number},rating=false){return {name:"topic",params:{id:row.id||row.post_id},query:{...(currentQuery.value?{q:currentQuery.value}:{}),...(rating?{section:"rating"}:{}),...(row.post_id&&row.version?{v:String(row.version)}:{})}}}
 function focusRating(){document.getElementById("rating")?.focus()}
@@ -83,6 +87,7 @@ async function load(){
    rows.value=[];cursor.value=null;search.value=currentQuery.value;
    const data=await api<{items:Topic[];next?:string}>(search.value?"search?q="+encodeURIComponent(search.value):"topics");
    if(id!==sequence)return;rows.value=data.items;cursor.value=data.next||null;
+   if(!search.value)publicTipCount.value=data.items.length;
   }else if(name.value==="topic"){
    const data=await api<{item:Topic}>("topics?topic="+encodeURIComponent(String(route.params.id))+(route.query.v!==undefined?"&expected_version="+encodeURIComponent(String(route.query.v)):""));
    if(id!==sequence)return;topic.value=data.item;await nextTick();
@@ -101,7 +106,16 @@ async function load(){
    privateNext.value=data.next;
    queue.value=data.items.map(x=>({...x,decision:"",scoreInput:undefined,rationale:"",publicRationale:false,authorFeedback:""}));
   }
- }catch(e){if(id===sequence){fail(e);if(name.value==="topic"&&route.query.v!==undefined&&e instanceof CommunityError&&e.status===409){citationChanged.value=true;error.value="这条引用来自旧版本。请重新检索；不会把新版正文当作原引用。"}}}
+  }catch(e){
+   if(id===sequence){
+    const enteredProtected=["mine","review"].includes(name.value);
+    if(enteredProtected&&e instanceof CommunityError&&e.status===401&&session.status!=="member"){
+     session.status="guest";session.message="";mine.value=[];queue.value=[];error.value="";
+    }else{
+     fail(e);if(name.value==="topic"&&route.query.v!==undefined&&e instanceof CommunityError&&e.status===409){citationChanged.value=true;error.value="这条引用来自旧版本。请重新检索；不会把新版正文当作原引用。"}
+    }
+   }
+  }
  finally{if(id===sequence)busy.value=false}
 }
 watch(()=>route.fullPath,load,{immediate:true});
@@ -120,14 +134,14 @@ onMounted(()=>{refreshIdentity();void refreshUnread();window.addEventListener("f
 onUnmounted(()=>{window.removeEventListener("focus",refreshIdentity);window.removeEventListener("beforeunload",unloadDraft);window.removeEventListener("community-notifications-changed",refreshUnread);removeLeaveGuard();clearDepartedDraft()});
 watch(()=>session.status,value=>{if(value==="guest"){mine.value=[];queue.value=[];answer.value=undefined;uploadingPosts.value.clear();selectedUploadPosts.value.clear();resetPrivatePages()}if(value==="member")void refreshUnread();else unread.value=0});
 watch(()=>route.name,()=>{if(["notifications","case-detail","help-detail"].includes(String(route.name)))void refreshUnread()});
-async function workspaceLogin(){if(!allowBatchChange()||!confirm("将以工作台所有者（可审核投稿）的身份进入交流区。继续？"))return;acting.value=true;error.value="";try{await session.workspaceLogin();resetPrivatePages();mine.value=[];queue.value=[];answer.value=undefined;if(["mine","review","edit"].includes(name.value))await load()}catch(e){fail(e)}finally{acting.value=false}}
+async function workspaceLogin(){if(!allowBatchChange()||!confirm("将以站长（工作台所有者）身份进入，可审核投稿、管理成员和规则。只是浏览不需要进入。继续？")){return}acting.value=true;error.value="";try{await session.workspaceLogin();resetPrivatePages();mine.value=[];queue.value=[];answer.value=undefined;if(["mine","review","edit"].includes(name.value))await load();notice.value="已以站长身份进入；仅浏览公开内容不需要登录。"}catch(e){fail(e)}finally{acting.value=false}}
 
 async function find(){const q=search.value.trim();if(name.value==="feed"&&q===currentQuery.value)return load();await router.push({name:"feed",query:q?{q}:{}})}
 async function more(){
  if(!cursor.value||busy.value)return;busy.value=true;error.value="";retryMore.value=false;const id=sequence;
  try{const data=await api<{items:Topic[];next?:string}>("topics?before="+encodeURIComponent(cursor.value));if(id!==sequence)return;rows.value.push(...data.items);cursor.value=data.next||null}catch(e){if(id===sequence){retryMore.value=true;fail(e)}}finally{if(id===sequence)busy.value=false}
 }
-async function login(){acting.value=true;error.value="";try{await session.login(token.value.trim());token.value="";resetPrivatePages();if(["mine","review","edit"].includes(name.value))await load()}catch(e){fail(e)}finally{acting.value=false}}
+async function login(){acting.value=true;error.value="";try{await session.login(token.value.trim());token.value="";resetPrivatePages();if(["mine","review","edit"].includes(name.value))await load();notice.value=session.message}catch(e){fail(e)}finally{acting.value=false}}
 async function logout(){
  if(uploadingPosts.value.size){if(!confirm("已有附件可能提交成功。退出后请重新登录查看投稿确认；本机文件选择会清除。继续退出？"))return}
  else if(!allowBatchChange())return;
@@ -205,48 +219,63 @@ function scoreClass(score?:number){return score==null?"unknown":score>=80?"high"
  <header class="topbar">
   <a class="brand" href="/#/workspace"><span class="seal">时</span><strong>时列</strong><span class="brand-sub">工作技巧交流区</span></a>
   <div class="account">
-   <button v-if="session.workspaceAvailable&&session.role!=='moderator'" class="quiet" :disabled="acting" @click="workspaceLogin">使用工作台身份</button><a v-else-if="session.status!=='member'" class="quiet" href="/#/login" target="_blank" rel="noopener">登录工作台</a><span id="sessionStatus" role="status">{{session.message||(session.status==="member"?"已登录交流区":session.status==="checking"?"正在确认登录…":"浏览无需登录")}}</span>
-   <details v-if="session.status!=='member'" class="login"><summary>用邀请登录</summary><form id="auth" @submit.prevent="login"><label>一次性邀请凭据<input :disabled="acting" v-model="token" type="password" required minlength="40" maxlength="128" autocomplete="off"></label><button :disabled="acting">登录交流区</button></form></details>
-   <button v-else class="quiet" :disabled="acting" @click="logout">退出</button>
+   <template v-if="session.status==='member'">
+    <span id="sessionStatus" role="status">{{session.owner?'站长身份已登录 · 可审核':'已登录交流区'}}</span>
+    <button class="quiet" :disabled="acting" @click="logout">退出</button>
+   </template>
+   <template v-else>
+    <span id="sessionStatus" role="status">{{session.status==='checking'?'正在确认登录方式…':session.message||'游客浏览 · 无需登录'}}</span>
+    <button v-if="session.workspaceAvailable" class="quiet" :disabled="acting" title="以工作台所有者身份进入，可审核投稿、管理成员和规则" @click="workspaceLogin">以站长身份进入</button>
+    <a v-else-if="session.status==='guest'" class="quiet" href="/#/login" target="_blank" rel="noopener">登录工作台</a>
+    <details class="login"><summary>有邀请凭据？</summary><form id="auth" @submit.prevent="login"><label>一次性邀请凭据<input :disabled="acting" v-model="token" type="password" required minlength="40" maxlength="128" autocomplete="off"></label><button :disabled="acting">登录交流区</button></form></details>
+   </template>
   </div>
  </header>
  <div class="workspace">
   <aside>
-   <p class="nav-label">工作方法</p>
-   <nav aria-label="交流区导航">
-    <RouterLink to="/" :class="{selected:name==='feed'||name==='topic'}">浏览技巧<span>01</span></RouterLink>
-    <RouterLink to="/ask" :class="{selected:name==='ask'}">问 AI<span>02</span></RouterLink>
-    <RouterLink to="/questions" :class="{selected:['questions','question-new','question-detail'].includes(name)}">问大家</RouterLink>
-    <RouterLink to="/help-requests" :class="{selected:['help-requests','help-new','help-edit','help-detail','case-detail','my-participation','help-review'].includes(name)}">侠道帖</RouterLink>
+    <p class="nav-label">工作方法</p>
+    <nav aria-label="交流区导航">
+     <RouterLink to="/" :class="{selected:name==='feed'||name==='topic'}">浏览技巧</RouterLink>
+     <RouterLink v-if="publicTipCount!==0||name==='ask'" to="/ask" :class="{selected:name==='ask'}">问 AI</RouterLink>
+     <RouterLink to="/questions" :class="{selected:['questions','question-new','question-detail'].includes(name)}">问大家</RouterLink>
+     <RouterLink to="/help-requests" :class="{selected:['help-requests','help-new','help-edit','help-detail','case-detail','my-participation','help-review'].includes(name)}">求助与协作</RouterLink>
     <RouterLink v-if="session.status==='member'&&session.role==='moderator'" to="/question-review" :class="{selected:name==='question-review'}">问题复核</RouterLink>
     <RouterLink v-if="session.status==='member'&&session.role==='moderator'" to="/question-reply-review" :class="{selected:name==='question-reply-review'}">回复复核</RouterLink>
     <RouterLink v-if="session.status==='member'&&session.role==='moderator'" to="/admin/members" :class="{selected:name==='admin-members'}">成员治理</RouterLink>
     <RouterLink v-if="session.status==='member'&&session.role==='moderator'" to="/admin/content-policy" :class="{selected:name==='admin-content-policy'}">关键词规则</RouterLink>
     <RouterLink v-if="session.status==='member'&&session.role==='moderator'" to="/support/access" :class="{selected:name==='support-access'}">支持授权</RouterLink>
-   <RouterLink v-if="session.status==='member'" to="/notifications" :class="{selected:name==='notifications'}">协作通知<span v-if="unread" aria-label="未读通知数">{{unread}}</span></RouterLink>
-    <RouterLink to="/mine" :class="{selected:name==='mine'}">我的投稿<span>03</span></RouterLink>
-    <RouterLink v-if="session.status==='member'&&session.role==='moderator'" to="/review" :class="{selected:name==='review'}">审核工作台<span>04</span></RouterLink>
+    <RouterLink v-if="session.status==='member'" to="/notifications" :class="{selected:name==='notifications'}">协作通知<span v-if="unread" aria-label="未读通知数">{{unread}}</span></RouterLink>
+    <RouterLink to="/mine" :class="{selected:name==='mine'}">我的投稿</RouterLink>
+    <RouterLink v-if="session.status==='member'&&session.role==='moderator'" to="/review" :class="{selected:name==='review'}">审核工作台</RouterLink>
    </nav>
-   <div class="sidebar-note"><b>看方法，也看依据。</b><p>评分满分100，60分及格。分数不是成功率，请同时核对原始来源和适用条件。</p></div>
+   <div v-if="(name==='feed'&&(publicTipCount??0)>0)||name==='topic'" class="sidebar-note"><b>看方法，也看依据。</b><p>评分满分100，60分及格。分数不是成功率，请同时核对原始来源和适用条件。</p></div>
    <a class="back-workspace" href="/#/workspace">← 返回工作台</a>
   </aside>
   <main id="main">
    <InviteMembers v-if="name==='review' && session.status==='member' && session.owner" />
    <div class="breadcrumbs"><a href="/#/workspace">工作台</a><span>/</span><RouterLink to="/">技巧交流区</RouterLink><template v-if="name!=='feed'"><span>/</span><span>{{titles[name]}}</span></template></div>
-   <header v-if="!['topic','question-detail','help-detail','case-detail'].includes(name)" class="page-title"><div><h1 id="batch-heading" tabindex="-1">{{titles[name]}}</h1><p v-if="name==='feed'">找到一个能照着做的方法，再核对它是否适合你的工作。</p><p v-else-if="name==='ask'">从已公开的技巧里找依据，引用可以回到原帖。</p><p v-else-if="name==='review'">按投稿时间从早到晚审核，每批最多20条；返回首批可读取新增或重新送审的内容。</p><p v-else-if="name==='write'">写清楚怎么做、适合谁，以及如何判断做对了。</p></div><RouterLink v-if="name==='feed'" class="primary" to="/write">＋ 写技巧</RouterLink><RouterLink v-else-if="!['questions','question-new','help-requests','help-new','my-participation','help-review'].includes(name)" class="quiet" :to="back">← 返回主题列表</RouterLink></header>
+   <header v-if="!['topic','question-detail','help-detail','case-detail'].includes(name)" class="page-title"><div><h1 id="batch-heading" tabindex="-1">{{titles[name]}}</h1><p v-if="name==='feed'">{{feedSubtitle}}</p><p v-else-if="name==='ask'">从已公开的技巧里找依据，引用可以回到原帖。</p><p v-else-if="name==='review'">按投稿时间从早到晚审核，每批最多20条；返回首批可读取新增或重新送审的内容。</p><p v-else-if="name==='write'">写清楚怎么做、适合谁，以及如何判断做对了。</p></div><RouterLink v-if="name==='feed'&&(publicTipCount??0)>0" class="primary" to="/write">＋ 写技巧</RouterLink><RouterLink v-else-if="name!=='feed'&&!['questions','question-new','help-requests','help-new','my-participation','help-review'].includes(name)" class="quiet" :to="back">← 返回主题列表</RouterLink></header>
    <p v-if="notice" class="notice" role="status">{{notice}}</p>
-   <div v-if="error" class="error" role="alert"><p>{{error}}</p><button v-if="['feed','topic','mine','review'].includes(name)&&!citationChanged" class="quiet" :disabled="busy||acting" @click="retryRead">{{retryMore?'重试加载更多':'重新读取'}}</button><RouterLink v-if="citationChanged" class="quiet" to="/ask">重新检索依据</RouterLink></div>
-   <RouterView v-if="['questions','question-new','question-detail','question-review','question-reply-review','help-requests','help-new','help-edit','help-detail','case-detail','my-participation','help-review','notifications','admin-members','admin-content-policy','support-access'].includes(name)" />
-   <template v-if="name==='feed'">
-    <form id="lookup" class="search" @submit.prevent="find"><label class="sr-only" for="query">搜索工作技巧</label><input id="query" v-model="search" type="search" maxlength="120" placeholder="搜索工具、任务或遇到的问题…"><button :disabled="busy">搜索</button></form>
-    <div class="list-heading"><span>{{currentQuery?'搜索结果':'公开主题'}}</span><span>审核分 / 100</span></div>
-    <p v-if="busy&&!rows.length" role="status">正在读取主题…</p>
-    <section id="feed" :aria-busy="busy" aria-label="公开主题">
-     <article v-for="row in rows" :key="row.id" class="topic-row"><div><RouterLink class="topic-title" :to="link(row)">{{row.title}}</RouterLink><p v-if="row.excerpt" class="excerpt">{{row.excerpt}}</p><p v-else class="row-hint">打开原帖，查看步骤与来源</p></div><RouterLink class="score" :class="scoreClass(row.score)" :to="link(row,true)" aria-label="查看审核分与公开依据">{{row.score??'—'}}</RouterLink></article>
-    </section>
-    <div v-if="!busy&&!rows.length&&!error" class="empty"><h2>{{currentQuery?'没有找到匹配的技巧':'还没有已公开的技巧'}}</h2><p>{{currentQuery?'换一个关键词，或返回浏览全部主题。':'分享一个你用过的方法，审核通过后就能在这里找到。'}}</p><button v-if="currentQuery" @click="search='';find()">清除搜索，浏览全部</button><RouterLink v-else class="primary" to="/write">投稿第一条技巧</RouterLink></div>
-    <div class="list-footer"><span>{{rows.length? '已显示 '+rows.length+' 条':''}}{{currentQuery&&rows.length===20?' · 搜索最多返回20条，请缩小关键词范围。':''}}</span><button v-if="cursor" id="more" :disabled="busy" @click="more">{{busy?'读取中…':'加载更多'}}</button></div>
-   </template>
+    <div v-if="error" class="error" role="alert"><p>{{error}}</p><button v-if="['feed','topic','mine','review'].includes(name)&&!citationChanged&&!( ['mine','review'].includes(name)&&session.status==='guest')" class="quiet" :disabled="busy||acting" @click="retryRead">{{retryMore?'重试加载更多':'重新读取'}}</button><RouterLink v-if="citationChanged" class="quiet" to="/ask">重新检索依据</RouterLink></div>
+    <RouterView v-if="['questions','question-new','question-detail','question-review','question-reply-review','help-requests','help-new','help-edit','help-detail','case-detail','my-participation','help-review','notifications','admin-members','admin-content-policy','support-access'].includes(name)" />
+    <template v-if="name==='feed'">
+     <p v-if="busy&&!rows.length" role="status">正在读取公开技巧…</p>
+     <section v-else-if="communityEmpty" class="empty community-wait" aria-label="交流区筹备说明">
+      <p class="eyebrow">公开技巧尚未开放</p>
+      <h2>交流区还在筹备，这里暂时没有公开的用户技巧。</h2>
+      <p>不用官方示例、内部测试帖或空评分充数。你可以先回工作台，把一件想做的事拆成第一步；受邀成员仍可从右上角登录。</p>
+      <a class="primary" href="/#/workspace">返回工作台，开始 AI 共创</a>
+     </section>
+     <template v-else-if="!busy&&!error">
+      <form id="lookup" class="search" @submit.prevent="find"><label class="sr-only" for="query">搜索工作技巧</label><input id="query" v-model="search" type="search" maxlength="120" placeholder="搜索工具、任务或遇到的问题…"><button :disabled="busy">搜索</button></form>
+      <div class="list-heading"><span>{{currentQuery?'搜索结果':'公开主题'}}</span><span>审核分 / 100</span></div>
+      <section id="feed" :aria-busy="busy" aria-label="公开主题">
+       <article v-for="row in rows" :key="row.id" class="topic-row"><div><RouterLink class="topic-title" :to="link(row)">{{row.title}}</RouterLink><p v-if="row.excerpt" class="excerpt">{{row.excerpt}}</p><p v-else class="row-hint">打开原帖，查看步骤与来源</p></div><RouterLink class="score" :class="scoreClass(row.score)" :to="link(row,true)" aria-label="查看审核分与公开依据">{{row.score??'—'}}</RouterLink></article>
+      </section>
+      <div v-if="!rows.length" class="empty"><h2>没有找到匹配的技巧</h2><p>换一个关键词，或返回浏览全部公开主题。</p><button @click="search='';find()">清除搜索，浏览全部</button></div>
+      <div class="list-footer"><span>{{rows.length? '已显示 '+rows.length+' 条':''}}{{currentQuery&&rows.length===20?' · 搜索最多返回20条，请缩小关键词范围。':''}}</span><button v-if="cursor" id="more" :disabled="busy" @click="more">{{busy?'读取中…':'加载更多'}}</button></div>
+     </template>
+    </template>
    <template v-else-if="name==='topic'">
     <RouterLink class="quiet back-list" :to="back">← 返回主题列表</RouterLink>
     <p v-if="busy" role="status">正在读取原帖…</p>
@@ -260,6 +289,12 @@ function scoreClass(score?:number){return score==null?"unknown":score>=80?"high"
     <label>方法正文<textarea :disabled="acting||busy" v-model="draft.body" required maxlength="20000" rows="14" @input="requestId=undefined" placeholder="适用条件&#10;&#10;操作步骤&#10;&#10;如何检查结果&#10;&#10;原始来源链接与注意事项"></textarea></label>
     <p class="muted">链接会在原帖中直接打开。提交文字后，可在“我的投稿”添加附件并查看待检状态。请勿粘贴密码、客户资料或其他隐私信息。</p><div class="form-actions"><button :disabled="acting||busy">{{acting?'提交中…':name==='edit'?'保存并重新送审':'提交审核'}}</button><RouterLink class="quiet" :to="name==='edit'?'/mine':'/'">取消，返回列表</RouterLink></div>
    </form>
+   <section v-else-if="guestLocked" class="empty community-wait guest-gate" aria-label="成员登录提示">
+    <p class="eyebrow">仅认证成员可用</p>
+    <h2>{{name==='mine'?'登录后可查看自己的投稿':'登录后可进入审核工作台'}}</h2>
+    <p>只是浏览公开技巧不用登录。受邀成员请从右上角用一次性邀请凭据登录；工作台所有者可选择“以站长身份进入”，进入后可审核和管理社区。</p>
+    <a class="quiet" href="/">← 返回浏览技巧</a>
+   </section>
    <template v-else-if="name==='mine'">
     <details v-if="session.status==='member'&&session.recoveryId"><summary>我的成员编号</summary><p><code>{{session.recoveryId}}</code></p><p>退出前可保存编号。需要重新登录时，通过原联系方式联系邀请人补发登录码。编号本身不能登录。</p></details>
     <p v-if="busy" role="status">正在读取投稿…</p>
@@ -308,7 +343,7 @@ function scoreClass(score?:number){return score==null?"unknown":score>=80?"high"
     </form>
    </section>
    <form v-else-if="name==='ask'" id="ask" class="editor" @submit.prevent="ask"><label>你想完成什么？<textarea v-model="question" required maxlength="240" rows="3" placeholder="描述任务，也可以说明手头使用的工具。"></textarea></label><details><summary>调整检索词（可选）</summary><p v-if="autoTerms.length" class="muted">自动提取：{{autoTerms.join("、")}}</p><label>手动检索词（留空则自动，最多5个，用逗号分隔）<input v-model="terms" maxlength="204" :disabled="acting"></label><button v-if="autoTerms.length&&!terms" class="quiet" type="button" :disabled="acting" @click="terms=autoTerms.join('，')">用自动词开始编辑</button><button v-if="terms" class="quiet" type="button" :disabled="acting" @click="terms=''">恢复自动选词</button></details><p class="muted">仅将你的问题和候选公开帖片段发送给配置的模型，不读取私有知识库。</p><button :disabled="acting">{{acting?'正在查找并整理依据…':'查找并总结'}}</button><section v-if="answer" id="answer" aria-live="polite"><h2>{{answer.mode==='keyword_preview'?(acting?'先看关键词原文 · AI 正在整理':'关键词原文') :answer.mode==='ai_summary'?'AI 总结 · 附原文依据':answer.mode==='ai_evidence'?'AI 选出的相关原文':answer.mode==='no_evidence'?'没有足够的公开依据':'关键词参考（未生成 AI 结果）'}}</h2><p v-if="answer.reason" class="muted">{{answer.reason}}</p><template v-if="answer.reason_code==='model_busy'&&!acting"><button v-if="!retryPending" type="button" class="quiet" @click="scheduleRetry">5 秒后再试一次 AI</button><button v-else type="button" class="quiet" @click="cancelWait">取消等待</button><span class="muted"> 等待期间仍可查看下方原文，不会连续重试。</span></template><p v-if="answer.mode==='no_evidence'&&answer.reason_code!=='empty_corpus'">换个说法或调整检索词。没有依据时不会编造答案。</p><GroundedSummary :answer="answer" :source-link="link"/><blockquote v-for="(item,i) in answer.evidence" :key="i" v-show="!sourceOrderEvidence(answer,i)"><p v-if="answer.summary?.length" class="muted">原文 [{{i+1}}]</p><PlainText :text="item.quote"/><RouterLink :to="link(item)">查看《{{item.title}}》 →</RouterLink></blockquote></section></form>
-   <nav v-if="name==='mine'||name==='review'" id="pageControls" class="batch-controls" :aria-label="name==='mine'?'投稿分页':'审核分页'">
+    <nav v-if="session.status==='member'&&(name==='mine'||name==='review')" id="pageControls" class="batch-controls" :aria-label="name==='mine'?'投稿分页':'审核分页'">
     <p role="status">第 {{privateIndex+1}} 批 · 每批最多 {{name==='mine'?30:20}} 条</p>
     <div><button class="quiet" :disabled="busy||acting" @click="privatePage('first')">{{privateIndex===0?'刷新本批':'返回首批'}}</button><button class="quiet" :disabled="busy||acting||privateIndex===0" @click="privatePage('previous')">上一批</button><button class="quiet" :disabled="busy||acting||!privateNext" @click="privatePage('next')">下一批</button></div>
    </nav>
@@ -326,4 +361,9 @@ function scoreClass(score?:number){return score==null?"unknown":score>=80?"high"
 .review-files bdi{overflow-wrap:anywhere}
 .review-files li span{font-variant-numeric:tabular-nums}
 @media(max-width:680px){.review-files li{grid-template-columns:minmax(0,1fr);gap:0}}
+.community-wait{margin-top:6px;padding:42px 0 46px}
+.community-wait .eyebrow{color:var(--accent);font-weight:650;letter-spacing:.04em;margin-bottom:12px}
+.community-wait h2{max-width:22em;font-size:clamp(24px,2.6vw,34px);line-height:1.35;letter-spacing:-.01em;margin-bottom:15px}
+.community-wait p:not(.eyebrow){max-width:38em;line-height:1.85;margin-bottom:24px}
+.community-wait .primary{margin-top:2px}
 </style>

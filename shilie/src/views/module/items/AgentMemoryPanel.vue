@@ -2,6 +2,7 @@
 import { ref, watch } from "vue";
 import { messageOf, request, send } from "@/api";
 import { segment, type Row } from "@/records";
+import MarkdownText from "@/components/markdown";
 
 const props = defineProps<{ agent: { id: string; version: number }; disabled: boolean }>();
 const project = defineModel<string>({ required: true });
@@ -62,7 +63,7 @@ function decide(row: Entry, action: keyof typeof words) {
       <form class="business-form" @submit.prevent="propose">
         <label>选择 Markdown 文件（先填项目）<input type="file" accept=".md,.markdown" :disabled="busy || disabled || !project.trim()" @change="readFile" /></label>
         <p v-if="filename">{{ filename }} · 只导入下方文本，不修改原文件。</p>
-        <label>{{ filename ? '笔记摘录（最多 2,000 字）' : '记忆内容' }}<textarea v-model="content" rows="4" :disabled="busy || disabled" /></label>
+        <label>{{ filename ? '笔记摘录（最多 2,000 字）' : '记忆内容' }}<textarea v-model="content" rows="4" :disabled="busy || disabled" placeholder="写下一条值得长期记住的偏好、事实或约定；提交后仍需人工确认。" /></label>
         <div class="business-actions"><button class="secondary" :disabled="busy || disabled || !content.trim() || content.trim().length > 2000 || (!!filename && !project.trim())">保存为待确认条目</button>
           <button v-if="content" type="button" class="secondary" :disabled="busy || disabled" @click="content = ''; filename = ''">清空草稿</button></div>
       </form>
@@ -71,7 +72,7 @@ function decide(row: Entry, action: keyof typeof words) {
     <p v-if="loaded && !entries.length">此范围没有记忆。</p>
     <details v-for="row in entries" :key="row.id">
       <summary>{{ row.data.source_title || row.data.content.slice(0, 32) }} · {{ ({ pending: '待确认', confirmed: '已生效', rejected: '已拒绝', forgotten: '已遗忘' } as Record<string, string>)[row.data.state] }}</summary>
-      <p class="preserve">{{ row.data.content }}</p>
+      <MarkdownText compact :text="row.data.content" />
       <div class="business-actions">
         <template v-if="row.data.state === 'pending'">
           <button type="button" class="primary" :disabled="busy || disabled" @click="decide(row, 'confirm')">确认用于此范围</button>
