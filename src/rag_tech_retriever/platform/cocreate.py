@@ -11,9 +11,11 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
-from uuid import uuid4
+from itertools import count
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from rag_tech_retriever.common.provider import (
     DEFAULT_CONTEXT_CHARS,
@@ -85,6 +87,9 @@ TEMPERATURE = 0.4
 
 _DATE_PATTERN = re.compile(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$")
 _FENCE_PATTERN = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
+_SAVE_KEY_PATTERN = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
 
 
 class CocreateError(RuntimeError):
@@ -109,6 +114,31 @@ class Limits:
 
 
 DEFAULT_LIMITS = Limits()
+
+
+def save_attempt_seed(template: str, request_key: object) -> str:
+    """把客户端保存请求键收敛为确定性命名空间；空键返回空串表示旧客户端一次性保存。"""
+    raw = str(request_key or "").strip()
+    if not raw:
+        return ""
+    if template not in ("plan", "parallel") or not _SAVE_KEY_PATTERN.fullmatch(raw):
+        raise CocreateInputError("保存请求键格式无效；请重新开始后再保存")
+    return f"{template}:{raw.lower()}"
+
+
+def save_attempt_record_id(seed: str) -> str:
+    """同一保存请求键映射到固定记录 ID；UUID5 命名空间隔离记录与节点。"""
+    if not seed:
+        raise ValueError("seed required")
+    return uuid5(NAMESPACE_URL, f"urn:shilie:cocreate:record:{seed}").hex
+
+
+def _id_factory(seed: str) -> Callable[[], str]:
+    """有保存种子时生成可重放的确定性节点 ID；旧客户端继续用 uuid4。"""
+    if not seed:
+        return lambda: uuid4().hex
+    stream = count(1)
+    return lambda: uuid5(NAMESPACE_URL, f"urn:shilie:cocreate:item:{seed}:{next(stream)}").hex
 
 
 def _text(value: object, limit: int) -> str:
@@ -615,7 +645,7 @@ def cocreate_turn(
     }
 
 
-def plan_payload(draft: object, *, limits: Limits = DEFAULT_LIMITS) -> dict:
+def plan_payload(draft: object, *, limits: Limits = DEFAULT_LIMITS, id_seed: str = "") -> dict:
     """把归一化的规划草稿转成 validate_plan 可接受的规划文档（尚未校验）。
 
     所有任务放进同一个阶段「行动步骤」；节点类型跟随规划类型，避免主线规划
@@ -626,9 +656,10 @@ def plan_payload(draft: object, *, limits: Limits = DEFAULT_LIMITS) -> dict:
         raise CocreateInputError("请填写规划名称")
     if not clean["tasks"]:
         raise CocreateInputError("至少需要一项行动步骤")
+    new_id = _id_factory(id_seed)
     nodes = [
         {
-            "id": uuid4().hex,
+            "id": new_id(),
             "title": task["title"],
             "description": "",
             "due_date": task["due_date"],
@@ -644,7 +675,7 @@ def plan_payload(draft: object, *, limits: Limits = DEFAULT_LIMITS) -> dict:
         "title": clean["title"],
         "kind": clean["kind"],
         "description": clean["description"],
-        "acts": [{"id": uuid4().hex, "title": "行动步骤", "description": "", "nodes": nodes}],
+        "acts": [{"id": new_id(), "title": "行动步骤", "description": "", "nodes": nodes}],
     }
 
 
@@ -653,6 +684,7 @@ def plan_payload_from_parallel(
     selection: object,
     *,
     limits: Limits = DEFAULT_LIMITS,
+    id_seed: str = "",
 ) -> dict:
     """把用户选中的一条或多条路线合成既有规划文档。
 
@@ -707,6 +739,7 @@ def plan_payload_from_parallel(
         raise CocreateInputError("未知的路线选择方式")
     if not chosen or not any(tasks for _, _, tasks in chosen):
         raise CocreateInputError("至少需要一项行动步骤")
+    new_id = _id_factory(id_seed)
     acts = []
     total = 0
     for title, description, tasks in chosen:
@@ -716,7 +749,7 @@ def plan_payload_from_parallel(
             if total > limits.max_tasks:
                 break
             nodes.append({
-                "id": uuid4().hex,
+                "id": new_id(),
                 "title": task["title"],
                 "description": description,
                 "due_date": task["due_date"],
@@ -728,7 +761,7 @@ def plan_payload_from_parallel(
             })
         if nodes:
             acts.append({
-                "id": uuid4().hex,
+                "id": new_id(),
                 "title": title,
                 "description": description,
                 "nodes": nodes,

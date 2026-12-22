@@ -419,6 +419,25 @@ class RecordStore:
         with self.transaction() as cur:
             return self._save(cur, kind, data, record_id or uuid4().hex, version)
 
+    def save_once(self, kind: str, data: dict, record_id: str) -> tuple[dict, bool]:
+        """按调用方给定的确定性 ID 只创建一次；已存在则原样返回 ``(row, False)``。
+
+        用事务级 advisory lock 串行化同一 ID 的并发插入，避免「两个请求都查不到再抢主键」；
+        不修改既有记录、版本或软删状态。调用方负责比较原请求内容，识别同键不同载荷。
+        """
+        if kind not in RECORD_KINDS:
+            raise StorageError("不支持的记录类型")
+        if not record_id:
+            raise StorageError("幂等保存必须提供记录 ID")
+        with self.transaction() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
+                        (f"{self.prefix}:save_once:{record_id}",))
+            cur.execute(f"SELECT * FROM {self.records} WHERE id=%s", (record_id,))
+            existing = cur.fetchone()
+            if existing is not None:
+                return self._serialize(existing), False
+            return self._save(cur, kind, data, record_id, None), True
+
     def save_batch(self, items: list[dict]) -> list[dict]:
         """原子保存已校验记录；按 ID 锁定，任何版本冲突回滚整批。"""
         prepared = [{**item, "id": item.get("id") or uuid4().hex} for item in items]

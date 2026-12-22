@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from rag_tech_retriever.api.dependencies import WorkspaceContext
@@ -71,6 +71,7 @@ class PlanCommitInput(BaseModel):
     """确认保存的规划草稿；服务端重新归一化并走既有规划校验。"""
 
     draft: dict
+    request_key: str = Field(default="", max_length=64)
 
 
 class ParallelCommitInput(BaseModel):
@@ -78,6 +79,7 @@ class ParallelCommitInput(BaseModel):
 
     draft: dict
     selection: dict
+    request_key: str = Field(default="", max_length=64)
 
 
 class PlanCommitOut(BaseModel):
@@ -86,6 +88,7 @@ class PlanCommitOut(BaseModel):
     id: str
     version: int
     title: str
+    replayed: bool = False
 
 
 def create_router(context: WorkspaceContext, *, member_router=None, access=None, handlers=None) -> APIRouter:
@@ -127,25 +130,54 @@ def create_router(context: WorkspaceContext, *, member_router=None, access=None,
             raise HTTPException(503, str(exc)) from exc
         return TurnOut(template=template, **result)
 
-    @router.post("/api/cocreate/plans", status_code=201, response_model=PlanCommitOut)
-    def commit_plan(payload: PlanCommitInput) -> PlanCommitOut:
-        """把规划草稿保存为一条规划记录；校验失败时不落库。"""
+    def _commit(
+        payload: PlanCommitInput | ParallelCommitInput, validated: dict, template: str, response: Response,
+    ) -> PlanCommitOut:
+        """首次保存返回 201；同键同内容的丢响应重试返回原结果 200，不重复创建。"""
         try:
-            data = cocreate.plan_payload(payload.draft, limits=limits)
+            seed = cocreate.save_attempt_seed(template, payload.request_key)
         except CocreateInputError as exc:
             raise HTTPException(400, str(exc)) from exc
-        row = store.save("plan", validate_plan(data))
-        return PlanCommitOut(id=row["id"], version=row["version"], title=row["data"]["title"])
+        if not seed:
+            row = store.save("plan", validated)
+            return PlanCommitOut(id=row["id"], version=row["version"], title=row["data"]["title"])
+        record_id = cocreate.save_attempt_record_id(seed)
+        row, created = store.save_once("plan", validated, record_id)
+        if created:
+            return PlanCommitOut(id=row["id"], version=row["version"], title=row["data"]["title"])
+        original = next((item for item in store.history(record_id) if item.get("version") == 1), None)
+        if not original or original.get("data") != validated:
+            raise HTTPException(
+                409,
+                "该保存请求键已用于不同内容的草稿，本次没有新建记录。"
+                "请到「人生规划」确认上次保存结果；要另存新内容请重新开始后再保存。",
+            )
+        response.status_code = 200
+        return PlanCommitOut(
+            id=record_id, version=int(original["version"]), title=original["data"]["title"], replayed=True,
+        )
+
+    @router.post("/api/cocreate/plans", status_code=201, response_model=PlanCommitOut)
+    def commit_plan(payload: PlanCommitInput, response: Response) -> PlanCommitOut:
+        """把规划草稿保存为一条规划记录；校验失败时不落库；带 request_key 时可安全重试。"""
+        try:
+            seed = cocreate.save_attempt_seed("plan", payload.request_key)
+            data = cocreate.plan_payload(payload.draft, limits=limits, id_seed=seed)
+        except CocreateInputError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return _commit(payload, validate_plan(data), "plan", response)
 
     @router.post("/api/cocreate/parallel/plans", status_code=201, response_model=PlanCommitOut)
-    def commit_parallel(payload: ParallelCommitInput) -> PlanCommitOut:
-        """把选中的人生路线保存为既有规划；每条路线/混搭任务成为一个阶段。"""
+    def commit_parallel(payload: ParallelCommitInput, response: Response) -> PlanCommitOut:
+        """把选中路线保存为规划；带 request_key 时重放原结果而不重复建规划。"""
         try:
-            data = cocreate.plan_payload_from_parallel(payload.draft, payload.selection, limits=limits)
+            seed = cocreate.save_attempt_seed("parallel", payload.request_key)
+            data = cocreate.plan_payload_from_parallel(
+                payload.draft, payload.selection, limits=limits, id_seed=seed,
+            )
         except CocreateInputError as exc:
             raise HTTPException(400, str(exc)) from exc
-        row = store.save("plan", validate_plan(data))
-        return PlanCommitOut(id=row["id"], version=row["version"], title=row["data"]["title"])
+        return _commit(payload, validate_plan(data), "parallel", response)
 
     @router.get("/api/cocreate/opportunities")
     def radar() -> dict:

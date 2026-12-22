@@ -2,10 +2,10 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import {
-  ArrowUp, CalendarDays, Check, GitBranch, Heart, ListTodo, Lock, LockOpen, Map, Plus, RotateCcw, Sparkles, Trash2, Undo2,
+  ArrowDown, ArrowUp, CalendarDays, Check, GitBranch, Heart, ListTodo, Lock, LockOpen, Map, Plus, RotateCcw, Sparkles, Trash2, Undo2,
 } from "lucide-vue-next";
 import MarkdownText from "@/components/markdown";
-import { isDemo, messageOf, request, send } from "@/api";
+import { isDemo, messageOf, request, send, type ApiRequestError } from "@/api";
 
 /* ───────────── 类型与常量 ───────────── */
 
@@ -40,17 +40,17 @@ interface UndoEntry { draft: PlanDraft | WishesDraft | ParallelDraft; locked: st
 interface PlanState {
   key: "plan"; draft: PlanDraft; history: HistoryItem[]; messages: ChatMessage[]; locked: string[];
   undo: UndoEntry[]; busy: boolean; saving: boolean; saved: boolean; savedTitle: string;
-  fresh: Record<string, number>; error: string;
+  fresh: Record<string, number>; error: string; saveKey: string; saveSig: string;
 }
 interface WishState {
   key: "wishes"; draft: WishesDraft; history: HistoryItem[]; messages: ChatMessage[]; locked: string[];
   undo: UndoEntry[]; busy: boolean; saving: boolean; saved: boolean; savedTitle: string;
-  fresh: Record<string, number>; error: string;
+  fresh: Record<string, number>; error: string; saveKey: string; saveSig: string;
 }
 interface ParallelState {
   key: "parallel"; draft: ParallelDraft; history: HistoryItem[]; messages: ChatMessage[]; locked: string[];
   undo: UndoEntry[]; busy: boolean; saving: boolean; saved: boolean; savedTitle: string;
-  fresh: Record<string, number>; error: string;
+  fresh: Record<string, number>; error: string; saveKey: string; saveSig: string;
 }
 type AnyState = PlanState | WishState | ParallelState;
 type RouteMode = "single" | "custom";
@@ -61,6 +61,8 @@ interface StoredState {
   messages: ChatMessage[];
   locked: string[];
   undo: UndoEntry[];
+  saveKey?: string;
+  saveSig?: string;
 }
 interface StoredParallelView { routeMode: RouteMode; chosenKey: string; mixTasks: RouteTask[] }
 interface StoredPayload {
@@ -106,7 +108,7 @@ function baseState(key: TemplateKey) {
   return {
     key, history: [] as HistoryItem[], messages: [] as ChatMessage[], locked: [] as string[],
     undo: [] as UndoEntry[], busy: false, saving: false, saved: false, savedTitle: "",
-    fresh: {} as Record<string, number>, error: "",
+    fresh: {} as Record<string, number>, error: "", saveKey: "", saveSig: "",
   };
 }
 function createPlanState(): PlanState {
@@ -274,6 +276,27 @@ const parallelConfirmDetail = computed(() => {
   return `确认后把「${selectedRoute.value?.name ?? "所选路线"}」写入「人生规划」，每条路线占一个阶段。`;
 });
 const parallelConfirmLabel = computed(() => (parallel.saved ? "已保存" : parallel.saving ? "保存中…" : "确认保存为规划"));
+
+const mobileDraftStatus = computed<{ summary: string; action: string; ready: boolean } | null>(() => {
+  if (anyBusy.value || cur.value.saved) return null;
+  if (active.value === "plan") {
+    if (!dirty(plan)) return null;
+    return planReady.value
+      ? { summary: `草稿可保存 · ${plan.draft.tasks.length} 个步骤`, action: "查看并保存", ready: true }
+      : { summary: "草稿还需要补充", action: "查看草稿", ready: false };
+  }
+  if (active.value === "wishes") {
+    if (!dirty(wish)) return null;
+    if (!wishReady.value) return { summary: "心愿草稿还需要补充", action: "查看草稿", ready: false };
+    return vault.ticket
+      ? { summary: `草稿可保存 · ${wish.draft.wishes.length} 件心愿`, action: "查看并保存", ready: true }
+      : { summary: "草稿已整理 · 保存前需解锁私密区", action: "查看并保存", ready: true };
+  }
+  if (!dirty(parallel)) return null;
+  if (!parallelReady.value) return { summary: "路线草稿还需要补充", action: "查看草稿", ready: false };
+  const count = routeMode.value === "custom" ? mixTasks.value.length : selectedRoute.value?.tasks.length ?? 0;
+  return { summary: `草稿可保存 · 已选 ${count} 个步骤`, action: "查看并保存", ready: true };
+});
 
 function chooseRoute(key: string) {
   if (parallel.saved || parallel.busy || parallel.saving) return;
@@ -670,10 +693,71 @@ function revealComposerOnNarrow() {
     const box = composerEl.value?.closest(".co-composer")?.getBoundingClientRect();
     if (!box) return;
     const hint = document.querySelector(".co-composer-hint")?.getBoundingClientRect();
-    const bottom = Math.max(box.bottom, hint?.bottom ?? box.bottom);
+    const next = document.querySelector(".co-mobile-next")?.getBoundingClientRect();
+    const bottom = Math.max(box.bottom, hint?.bottom ?? box.bottom, next?.bottom ?? box.bottom);
     const target = Math.min(document.documentElement.scrollHeight - window.innerHeight, Math.max(0, window.scrollY + bottom - window.innerHeight + 18));
     window.scrollTo({ top: target, behavior: reduce ? "auto" : "smooth" });
   });
+}
+
+function revealDraftOnNarrow() {
+  const status = mobileDraftStatus.value;
+  if (!status || typeof window === "undefined") return;
+  const targetEl = document.querySelector(status.ready ? ".co-confirm" : ".co-preview");
+  if (!(targetEl instanceof HTMLElement)) return;
+  const rect = targetEl.getBoundingClientRect();
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const raw = status.ready
+    ? window.scrollY + rect.bottom - window.innerHeight + 18
+    : window.scrollY + rect.top - 12;
+  const target = Math.min(document.documentElement.scrollHeight - window.innerHeight, Math.max(0, raw));
+  window.scrollTo({ top: target, behavior: reduce ? "auto" : "smooth" });
+  live(status.ready ? "已到保存确认区" : "已到草稿区");
+}
+
+function revealConfirmErrorOnNarrow() {
+  if (typeof window === "undefined" || !window.matchMedia("(max-width: 880px)").matches) return;
+  const alert = document.querySelector(".co-confirm-error");
+  if (!(alert instanceof HTMLElement) || !alert.offsetParent) return;
+  const box = alert.getBoundingClientRect();
+  const button = document.querySelector(".co-confirm .co-primary")?.getBoundingClientRect();
+  const bottom = Math.max(box.bottom, button?.bottom ?? box.bottom);
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const target = Math.min(
+    document.documentElement.scrollHeight - window.innerHeight,
+    Math.max(0, window.scrollY + bottom - window.innerHeight + 18),
+  );
+  window.scrollTo({ top: target, behavior: reduce ? "auto" : "smooth" });
+}
+
+function saveFingerprint(value: unknown): string {
+  const text = JSON.stringify(value);
+  let first = 0x811c9dc5;
+  let second = 0x9e3779b9;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193);
+    second = Math.imul(second ^ code, 0x85ebca6b);
+  }
+  return `${text.length}:${(first >>> 0).toString(16)}:${(second >>> 0).toString(16)}`;
+}
+
+function saveAttemptKey(state: PlanState | ParallelState, signature: string): string {
+  if (!state.saveKey || state.saveSig !== signature) {
+    state.saveKey = crypto.randomUUID();
+    state.saveSig = signature;
+    flushDraft();
+  }
+  return state.saveKey;
+}
+
+function saveFailureMessage(error: unknown): string {
+  const base = messageOf(error);
+  const status = (error as ApiRequestError | null)?.status;
+  if (error instanceof TypeError || status === undefined || status >= 500) {
+    return `${base}。网络中断时保存可能已完成：草稿未改可直接再点一次，同一次保存不会重复创建；若草稿已改，请先到「人生规划」核对。`;
+  }
+  return base;
 }
 
 async function sendText(raw: string) {
@@ -761,18 +845,21 @@ async function confirmPlan() {
   if (!planReady.value || plan.saved || plan.busy || plan.saving) return;
   plan.saving = true;
   plan.error = "";
+  const requestKey = saveAttemptKey(plan, saveFingerprint({ draft: plan.draft }));
   try {
-    const saved = await send<{ id: string; version: number; title: string }>("cocreate/plans", {
-      draft: clone(plan.draft),
+    const saved = await send<{ id: string; version: number; title: string; replayed?: boolean }>("cocreate/plans", {
+      draft: clone(plan.draft), request_key: requestKey,
     });
     plan.saved = true;
     plan.savedTitle = saved.title;
-    plan.messages.push({ id: nextId(), role: "assistant", text: `已保存为规划「${saved.title}」。`, note: true });
-    toast(`已保存为规划「${saved.title}」`);
-    live("规划已保存");
+    const noteText = saved.replayed ? `已确认上次保存成功，未重复创建：「${saved.title}」。` : `已保存为规划「${saved.title}」。`;
+    plan.messages.push({ id: nextId(), role: "assistant", text: noteText, note: true });
+    toast(saved.replayed ? `已确认保存「${saved.title}」，没有重复创建` : `已保存为规划「${saved.title}」`);
+    live(saved.replayed ? "已确认上次保存成功，未重复创建" : "规划已保存");
     scrollChat();
   } catch (error) {
-    plan.error = messageOf(error);
+    plan.error = saveFailureMessage(error);
+    void nextTick(revealConfirmErrorOnNarrow);
   } finally {
     plan.saving = false;
   }
@@ -818,6 +905,7 @@ async function confirmWish() {
       wish.error = detail;
     }
     if (/解锁票据|口令/.test(detail)) vault.ticket = "";
+    void nextTick(revealConfirmErrorOnNarrow);
   } finally {
     wish.saving = false;
   }
@@ -830,22 +918,25 @@ async function confirmParallel() {
   const selection = routeMode.value === "custom"
     ? { mode: "custom", tasks: mixTasks.value.map(task => ({ ...task })) }
     : { mode: "single", key: selectedRoute.value?.key ?? chosenKey.value };
+  const requestKey = saveAttemptKey(parallel, saveFingerprint({ draft: parallel.draft, selection }));
   try {
-    const saved = await send<{ id: string; version: number; title: string }>("cocreate/parallel/plans", {
-      draft: clone(parallel.draft),
-      selection,
+    const saved = await send<{ id: string; version: number; title: string; replayed?: boolean }>("cocreate/parallel/plans", {
+      draft: clone(parallel.draft), selection, request_key: requestKey,
     });
     parallel.saved = true;
     parallel.savedTitle = saved.title;
     parallel.messages.push({
       id: nextId(), role: "assistant", note: true,
-      text: `已把「${selection.mode === "custom" ? "我的混搭" : selectedRoute.value?.name ?? "所选路线"}」保存为规划「${saved.title}」。`,
+      text: saved.replayed
+        ? `已确认上次保存成功，未重复创建：「${saved.title}」。`
+        : `已把「${selection.mode === "custom" ? "我的混搭" : selectedRoute.value?.name ?? "所选路线"}」保存为规划「${saved.title}」。`,
     });
-    toast(`已保存为规划「${saved.title}」`);
-    live("平行人生路线已保存");
+    toast(saved.replayed ? `已确认保存「${saved.title}」，没有重复创建` : `已保存为规划「${saved.title}」`);
+    live(saved.replayed ? "已确认上次保存成功，未重复创建" : "平行人生路线已保存");
     scrollChat();
   } catch (error) {
-    parallel.error = messageOf(error);
+    parallel.error = saveFailureMessage(error);
+    void nextTick(revealConfirmErrorOnNarrow);
   } finally {
     parallel.saving = false;
   }
@@ -858,6 +949,8 @@ const TEMPLATE_KEYS: TemplateKey[] = ["plan", "wishes", "parallel"];
 const PLAN_LOCKABLE = ["title", "kind", "description", "tasks"] as const;
 const WISH_LOCKABLE = ["wishes"] as const;
 const PARALLEL_LOCKABLE = ["topic", "routes"] as const;
+const SAVE_KEY_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SAVE_SIG_PATTERN = /^\d+:[0-9a-f]{1,8}:[0-9a-f]{1,8}$/;
 const MAX_STORED_ROUTES = 12;
 const storageAvailable = ref(true);
 const storageRestored = ref(false);
@@ -961,6 +1054,13 @@ function restoreUndo(key: TemplateKey, value: unknown, allowed: readonly string[
   }
   return out;
 }
+function restoreSaveAttempt(state: PlanState | ParallelState, value: Record<string, unknown>) {
+  if (typeof value.saveKey === "string" && SAVE_KEY_PATTERN.test(value.saveKey)
+    && typeof value.saveSig === "string" && SAVE_SIG_PATTERN.test(value.saveSig)) {
+    state.saveKey = value.saveKey;
+    state.saveSig = value.saveSig;
+  }
+}
 
 function restorePlanFrom(value: Record<string, unknown>): boolean {
   const draft = restorePlanDraft(value.draft);
@@ -970,6 +1070,7 @@ function restorePlanFrom(value: Record<string, unknown>): boolean {
   plan.messages = restoreMessages(value.messages, PLAN_GREETING, PLAN_START_CHIPS);
   plan.locked = restoreLocked(value.locked, PLAN_LOCKABLE);
   plan.undo = restoreUndo("plan", value.undo, PLAN_LOCKABLE);
+  restoreSaveAttempt(plan, value);
   return true;
 }
 function restoreWishFrom(value: Record<string, unknown>): boolean {
@@ -990,6 +1091,7 @@ function restoreParallelFrom(value: Record<string, unknown>): boolean {
   parallel.messages = restoreMessages(value.messages, PARALLEL_GREETING, PARALLEL_START_CHIPS);
   parallel.locked = restoreLocked(value.locked, PARALLEL_LOCKABLE);
   parallel.undo = restoreUndo("parallel", value.undo, PARALLEL_LOCKABLE);
+  restoreSaveAttempt(parallel, value);
   return true;
 }
 function dropStoredDraft() {
@@ -1050,7 +1152,7 @@ function worthStoring(key: TemplateKey, state: AnyState): boolean {
   return dirty(state) || state.locked.length > 0 || state.undo.length > 0 || inputs[key].length > 0;
 }
 function captureState(state: AnyState): StoredState {
-  return {
+  const captured: StoredState = {
     draft: clone(state.draft),
     history: state.history.map(item => ({ role: item.role, content: item.content })),
     messages: state.messages.map(message => {
@@ -1063,6 +1165,11 @@ function captureState(state: AnyState): StoredState {
     locked: [...state.locked],
     undo: state.undo.map(entry => ({ draft: clone(entry.draft), locked: [...entry.locked] })),
   };
+  if ((state.key === "plan" || state.key === "parallel") && state.saveKey && state.saveSig) {
+    captured.saveKey = state.saveKey;
+    captured.saveSig = state.saveSig;
+  }
+  return captured;
 }
 function flushDraft() {
   window.clearTimeout(flushTimer);
@@ -1280,6 +1387,10 @@ onBeforeRouteLeave(() => {
             ><ArrowUp :size="16" aria-hidden="true" /></button>
           </form>
           <div class="co-composer-hint">{{ composerHint }}</div>
+          <button v-if="mobileDraftStatus" type="button" class="co-mobile-next" @click="revealDraftOnNarrow">
+            <span>{{ mobileDraftStatus.summary }}</span>
+            <strong>{{ mobileDraftStatus.action }}<ArrowDown :size="13" aria-hidden="true" /></strong>
+          </button>
         </section>
 
         <!-- 人生规划草稿 -->
@@ -1409,6 +1520,7 @@ onBeforeRouteLeave(() => {
             </div>
           </div>
           <footer class="co-confirm">
+            <p v-if="plan.error" class="co-confirm-error" role="alert">{{ plan.error }}</p>
             <div class="co-confirm-copy"><strong>{{ planConfirmTitle }}</strong><span>{{ planConfirmDetail }}</span></div>
             <div class="co-confirm-actions">
               <button v-if="plan.saved" type="button" class="co-secondary" @click="resetPlan(true)">再写一份</button>
@@ -1608,6 +1720,7 @@ onBeforeRouteLeave(() => {
             </div>
           </div>
           <footer class="co-confirm">
+            <p v-if="parallel.error" class="co-confirm-error" role="alert">{{ parallel.error }}</p>
             <div class="co-confirm-copy"><strong>{{ parallelConfirmTitle }}</strong><span>{{ parallelConfirmDetail }}</span></div>
             <div class="co-confirm-actions">
               <button v-if="parallel.saved" type="button" class="co-secondary" @click="resetParallel(true)">再写一份</button>
@@ -1734,6 +1847,7 @@ onBeforeRouteLeave(() => {
           </div>
 
           <footer class="co-confirm">
+            <p v-if="wish.error" class="co-confirm-error" role="alert">{{ wish.error }}</p>
             <div class="co-confirm-copy"><strong>{{ wishConfirmTitle }}</strong><span>{{ wishConfirmDetail }}</span></div>
             <div class="co-confirm-actions">
               <button v-if="wish.saved" type="button" class="co-secondary" @click="resetWish(true)">再写一份</button>
@@ -1870,6 +1984,7 @@ onBeforeRouteLeave(() => {
 .co-send:active:not(:disabled) { transform: translateY(0); }
 .co-send:disabled { opacity: .36; cursor: default; box-shadow: none; }
 .co-composer-hint { flex: none; padding: 7px 22px 12px; font-size: 10.5px; color: #948373; letter-spacing: .015em; line-height: 1.5; }
+.co-mobile-next { display: none; }
 
 /* 草稿列 */
 .co-preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; background: #fffdf9; }
@@ -2030,6 +2145,7 @@ onBeforeRouteLeave(() => {
 
 /* 确认栏 */
 .co-confirm { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px 24px 12px 26px; border-top: 1px solid #f0e5d7; background: linear-gradient(180deg, #fffdf9, #fcf8f1); }
+.co-confirm-error { display: none; }
 .co-confirm-copy { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .co-confirm-copy strong { font-size: 12.5px; font-weight: 600; color: #392c22; letter-spacing: .02em; line-height: 1.45; }
 .co-confirm-copy span { font-size: 11px; color: #857362; line-height: 1.5; letter-spacing: .01em; }
@@ -2066,6 +2182,14 @@ onBeforeRouteLeave(() => {
   .co-stage { grid-template-columns: minmax(0, 1fr); height: auto; }
   .co-dialogue { min-height: 440px; max-height: 72vh; border-right: 0; border-bottom: 1px solid #e0cfb9; }
   .co-preview { min-height: 520px; }
+  .co-confirm { flex-wrap: wrap; }
+  .co-confirm-error { display: block; flex: 1 0 100%; margin: 0; padding: 8px 10px; border: 1px solid #ecc9c0; border-radius: 10px; background: #fdf1ee; color: #8c3524; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+  .co-mobile-next { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; margin: 0 12px 10px; padding: 8px 8px 8px 14px; border: 1px solid #e2c3a6; border-radius: 14px; background: linear-gradient(135deg, #fff5eb, #fdefe2); color: #7a3517; font-family: inherit; text-align: left; cursor: pointer; box-shadow: 0 8px 18px -14px rgba(112, 57, 25, .55); }
+  .co-mobile-next > span { min-width: 0; font-size: 11.5px; line-height: 1.45; color: #785642; letter-spacing: .01em; }
+  .co-mobile-next > strong { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 7px 10px; border-radius: 9px; background: var(--co-accent); color: #fff8ef; font-size: 12px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; }
+  .co-mobile-next:hover > strong { background: var(--co-accent-deep); }
+  .co-mobile-next:active > strong { transform: translateY(1px); }
+  .co-mobile-next:focus-visible { outline: 2px solid var(--co-accent); outline-offset: 2px; }
 }
 @media (max-width: 520px) {
   .co-dialogue { min-height: 416px; }

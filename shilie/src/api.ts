@@ -6,6 +6,11 @@ export interface Session {
   account_login: boolean;
 }
 
+export interface ApiRequestError extends Error {
+  status?: number;
+  code?: string;
+}
+
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (isDemo) {
     const { demoRequest } = await import("./demo-data");
@@ -23,7 +28,10 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   const body = await response.json().catch(() => null);
   if (!response.ok || body === null) {
     const detail = typeof body?.detail === "string" ? body.detail : "";
-    throw new Error(detail || (response.ok ? "服务器没有返回有效数据" : "请求失败（" + response.status + "）"));
+    const error = new Error(detail || (response.ok ? "服务器没有返回有效数据" : "请求失败（" + response.status + "）")) as ApiRequestError;
+    if (!response.ok) error.status = response.status;
+    if (typeof body?.code === "string") error.code = body.code;
+    throw error;
   }
   return body as T;
 }

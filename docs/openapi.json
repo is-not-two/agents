@@ -1860,6 +1860,12 @@
             "title": "Draft",
             "type": "object"
           },
+          "request_key": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Request Key",
+            "type": "string"
+          },
           "selection": {
             "additionalProperties": true,
             "title": "Selection",
@@ -1880,6 +1886,12 @@
             "additionalProperties": true,
             "title": "Draft",
             "type": "object"
+          },
+          "request_key": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Request Key",
+            "type": "string"
           }
         },
         "required": [
@@ -1894,6 +1906,11 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "replayed": {
+            "default": false,
+            "title": "Replayed",
+            "type": "boolean"
           },
           "title": {
             "title": "Title",
@@ -5113,7 +5130,7 @@
     },
     "/api/cocreate/parallel/plans": {
       "post": {
-        "description": "把选中的人生路线保存为既有规划；每条路线/混搭任务成为一个阶段。",
+        "description": "把选中路线保存为规划；带 request_key 时重放原结果而不重复建规划。",
         "operationId": "commit_parallel_api_cocreate_parallel_plans_post",
         "requestBody": {
           "content": {
@@ -5152,7 +5169,7 @@
     },
     "/api/cocreate/plans": {
       "post": {
-        "description": "把规划草稿保存为一条规划记录；校验失败时不落库。",
+        "description": "把规划草稿保存为一条规划记录；校验失败时不落库；带 request_key 时可安全重试。",
         "operationId": "commit_plan_api_cocreate_plans_post",
         "requestBody": {
           "content": {
