@@ -29,8 +29,9 @@ logger = logging.getLogger("shilie.cocreate")
 
 TEMPORARY_PROVIDER_STATUS = {None, 408, 429, 500, 502, 503, 504}
 RETRY_NOTE = (
-    "上一条回复无法解析为约定的 JSON（必须包含 reply、suggestions、draft）。"
-    "请只返回一个合法的 JSON 对象，不要代码块、解释或前后缀。"
+    "上一条回复无法解析为约定的 JSON（必须包含非空 reply、suggestions、draft，可能过长被截断或漏写 reply）。"
+    "请返回更紧凑的合法 JSON：先写非空 reply，再写 suggestions 与完整 draft；平行人生每条路线最多 6 个步骤；"
+    "不要代码块、解释或前后缀。"
 )
 ATTEMPTS = 2
 FIRST_TURN_COMPLETION_NOTES = {
@@ -44,8 +45,8 @@ FIRST_TURN_COMPLETION_NOTES = {
         "没说的预算或日期留空，不要编造。仍只追问一个最关键的问题，只返回一个合法 JSON 对象。"
     ),
     "parallel": (
-        "上一版首轮草稿不完整：需要三条不同路线，且每条路线至少 2 条具体行动步骤。请保留已有内容并补齐；"
-        "仍只追问一个最关键的问题，只返回一个合法 JSON 对象。"
+        "上一版首轮草稿不完整：需要三条不同路线，每条路线必须有 2–6 条具体行动步骤（最多 6 条，不得出现第 7 条）。"
+        "请保留已有内容并补齐或压缩到 2–6 条；reply 保持非空、简洁，仍只追问一个最关键的问题，只返回一个合法 JSON 对象。"
     ),
 }
 _GOAL_HINT = re.compile(r"想|要|打算|计划|目标|准备|帮|怎么|怎样|如何|开始|完成|养成|学会|安排|拆|转|做")
@@ -82,7 +83,8 @@ SUGGESTION_CHARS = 24
 MAX_LOCKED = 16
 ROUTE_TITLE_LIMIT = 120
 ROUTE_TEXT_LIMIT = 300
-MAX_ROUTE_TASKS = 8
+# 提示词要求每条路线 2–6 条；归一化硬截断到 6，避免模型多写的第 7 条进入草稿。
+MAX_ROUTE_TASKS = 6
 TEMPERATURE = 0.4
 
 _DATE_PATTERN = re.compile(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$")
@@ -104,8 +106,8 @@ class CocreateInputError(ValueError):
 class Limits:
     """单次共创调用的边界；由路由从 web.yaml 读取后传入。"""
 
-    max_tokens: int = 1200
-    parallel_max_tokens: int = 4096
+    max_tokens: int = 2048
+    parallel_max_tokens: int = 6144
     timeout: int = 40
     parallel_timeout: int = 100
     max_messages: int = 30
@@ -324,6 +326,17 @@ def _normalize_parallel(raw: object, fallback: dict, limits: Limits) -> dict:
                 route["key"] = free_keys.pop(0)
         result["routes"] = routes
     return result
+
+
+def _parallel_routes_over_task_limit(raw: object) -> int:
+    """统计模型原始草稿中超过每条路线硬上限的路线数，用于截断告警（不记录正文）。"""
+    if not isinstance(raw, dict) or not isinstance(raw.get("routes"), list):
+        return 0
+    return sum(
+        1 for route in raw["routes"]
+        if isinstance(route, dict) and isinstance(route.get("tasks"), list)
+        and len(route["tasks"]) > MAX_ROUTE_TASKS
+    )
 
 
 def _empty_draft(template: str, limits: Limits) -> dict:
@@ -596,21 +609,28 @@ def cocreate_turn(
             envelope = post_chat(config, body, timeout, DEFAULT_CONTEXT_CHARS)
             content = envelope["choices"][0]["message"]["content"]
         except ProviderError as exc:
-            logger.warning("cocreate provider error status=%s code=%s attempt=%s",
-                           exc.status, exc.code, attempt + 1)
+            logger.warning("cocreate provider error template=%s status=%s code=%s attempt=%s",
+                           template, exc.status, exc.code, attempt + 1)
             last_error = _provider_message(exc.status)
             if attempt + 1 < ATTEMPTS and exc.status in TEMPORARY_PROVIDER_STATUS:
                 continue
             raise CocreateError(last_error) from exc
         except (KeyError, IndexError, TypeError) as exc:
-            logger.warning("cocreate invalid envelope attempt=%s", attempt + 1)
+            logger.warning("cocreate invalid envelope template=%s attempt=%s", template, attempt + 1)
             last_error = "模型未返回可用结果，本次未改动草稿，请稍后重试"
             if attempt + 1 < ATTEMPTS:
                 continue
             raise CocreateError(last_error) from exc
         try:
             parsed = extract_turn(content)
+            over_limit = _parallel_routes_over_task_limit(parsed["draft"]) if template == "parallel" else 0
             candidate = normalize_draft(template, parsed["draft"], base, limits=limits)
+            if over_limit:
+                logger.warning(
+                    "cocreate parallel routes capped to %s tasks template=%s attempt=%s routes_over=%s kept=%s",
+                    MAX_ROUTE_TASKS, template, attempt + 1, over_limit,
+                    [len(route["tasks"]) for route in candidate["routes"]],
+                )
             if first_turn_needs_completion(template, candidate, history, base):
                 logger.warning("cocreate incomplete first draft template=%s attempt=%s", template, attempt + 1)
                 last_error = "模型首轮草稿不完整，本次未改动草稿，请重试"
@@ -620,7 +640,14 @@ def cocreate_turn(
             raw_draft = candidate
             break
         except CocreateError as exc:
-            logger.warning("cocreate unusable reply attempt=%s: %s", attempt + 1, exc)
+            choices = envelope.get("choices") if isinstance(envelope, dict) else []
+            choice = choices[0] if isinstance(choices, list) and choices else {}
+            finish = choice.get("finish_reason") if isinstance(choice, dict) else ""
+            usage = usage_metadata(envelope.get("usage") if isinstance(envelope, dict) else {})
+            logger.warning(
+                "cocreate unusable reply template=%s attempt=%s finish=%s completion_tokens=%s: %s",
+                template, attempt + 1, str(finish or "unknown")[:24], usage.get("completion_tokens"), exc,
+            )
             last_error = str(exc)
             if attempt + 1 < ATTEMPTS:
                 request_messages = [*request_messages, {"role": "user", "content": RETRY_NOTE}]

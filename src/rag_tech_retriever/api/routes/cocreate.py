@@ -97,8 +97,8 @@ def create_router(context: WorkspaceContext, *, member_router=None, access=None,
     config = context.config
     store = context.store
     limits = Limits(
-        max_tokens=int(config.get("web.cocreate.max_tokens", 1200)),
-        parallel_max_tokens=int(config.get("web.cocreate.parallel_max_tokens", 4096)),
+        max_tokens=int(config.get("web.cocreate.max_tokens", 2048)),
+        parallel_max_tokens=int(config.get("web.cocreate.parallel_max_tokens", 6144)),
         timeout=int(config.get("web.cocreate.timeout_seconds", 40)),
         parallel_timeout=int(config.get("web.cocreate.parallel_timeout_seconds", 100)),
         max_messages=int(config.get("web.cocreate.max_messages", 30)),
