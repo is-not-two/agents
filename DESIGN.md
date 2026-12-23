@@ -1,5 +1,10 @@
 # 本地个人知识与人生规划工作台
 
+## 2026-12-23 · 旧 `agents` 仓库已转为私有
+- 用户授权「继续」后，使用已授权的 gh CLI 执行 `gh repo edit is-not-two/agents --visibility private --accept-visibility-change-consequences`，返回 0。`gh repo view` 确认 `isPrivate:true / visibility:PRIVATE`、当前账号 `viewerPermission:ADMIN`。
+- 变更前核对：`forks_count=0 / network_count=0 / stars=1`，不存在公开 fork 残留；change 后匿名访问 `https://github.com/is-not-two/agents` 与旧 `develop/README.md` raw 均 **404**。
+- 新公开仓库 `is-not-two/shilie` 未受影响：`gh repo view` 仍 `isPrivate:false / visibility:PUBLIC`，匿名访问主页与 `main/README.md` raw 均 **200**。后续内部开发/部署继续走私有 `agents`（develop/master），对外贡献走公开 `shilie`（main）；两边同步策略待用户需要时确定。
+
 ## 2026-12-23 · 干净公开仓库已发布（is-not-two/shilie）
 - 用户在 Edge 完成 GitHub 设备授权（gh 2.108.0，配置放在被忽略的 `output/gh-config`，令牌在系统 keyring；首次 gh 因默认 AppData 目录不可写丢过一次令牌，修复目录后第二次成功）。凭此授权新建并推送**公开**仓库：**https://github.com/is-not-two/shilie**（visibility PUBLIC，default branch `main`）。
 - 首次推送即干净快照单提交 `328a71e`（398 文件）；GitHub Actions `CI` run `51238543648`（job verify）全步骤成功：checkout / Python 与 Node 依赖安装 / Vue build / `scripts/ci_gate.py`（ruff、OpenAPI 250、前端契约、Vue wheel 静态资源、纯逻辑 pytest）均 success，总耗时约 65 秒。此前 bundle/zip 仍为本地封存副本，可留作离线备份。
