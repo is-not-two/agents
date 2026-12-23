@@ -1,5 +1,10 @@
 # 本地个人知识与人生规划工作台
 
+## 2026-12-23 · 干净公开仓库已发布（is-not-two/shilie）
+- 用户在 Edge 完成 GitHub 设备授权（gh 2.108.0，配置放在被忽略的 `output/gh-config`，令牌在系统 keyring；首次 gh 因默认 AppData 目录不可写丢过一次令牌，修复目录后第二次成功）。凭此授权新建并推送**公开**仓库：**https://github.com/is-not-two/shilie**（visibility PUBLIC，default branch `main`）。
+- 首次推送即干净快照单提交 `328a71e`（398 文件）；GitHub Actions `CI` run `51238543648`（job verify）全步骤成功：checkout / Python 与 Node 依赖安装 / Vue build / `scripts/ci_gate.py`（ruff、OpenAPI 250、前端契约、Vue wheel 静态资源、纯逻辑 pytest）均 success，总耗时约 65 秒。此前 bundle/zip 仍为本地封存副本，可留作离线备份。
+- 新仓库不含旧历史或内部运维文档；旧仓库 `is-not-two/agents` 仍为公开且历史未改，本轮没有擅自改其可见性/归档。后续建议由用户决定把旧仓库设为私有/归档，避免旧历史中的运维记录继续暴露。
+
 ## 2026-12-23 · 干净公开快照仓库（待发布新 GitHub 仓库）
 - 目标（用户「继续，你可以设置目标」授权）：在已公开的旧仓库之外，产出**无旧历史包袱**的脱敏公开快照，验证通过后作为新公开仓库发布。
 - 产物：本地新 Git 仓库 `E:\project\agents\shilie-public`（分支 `main`，单提交 `328a71e`，398 文件；原工作树不受影响）。另有只读封存：`E:\project\agents\shilie-public.bundle`、`E:\project\agents\shilie-public-328a71e.zip`。新仓库 remote 已预置 `origin = git@github.com:is-not-two/shilie.git`，目标仓库尚不存在。
