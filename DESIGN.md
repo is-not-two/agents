@@ -5,6 +5,7 @@
 - `.github/CODEOWNERS`（提交 `b2f40c9`）：默认 `* @is-not-two`，并显式列出 `.github/`、`scripts/ci_gate.py`、`scripts/focus_trial_admin.py`、`api/main.py`、`api/auth.py`、`routes/focus_trial.py`、`platform/focus_trial.py/.sql`、`private_store.py`、`record_store.py`，关键路径改动需维护者审核；以后加入共同维护者/组织团队时在这里替换/扩展。
 - 社区入口：GitHub **Discussions 已启用**，README 新增 Discussions 引导（提交 `7a1f891`）；仓库 topics 设为 `ai / fastapi / vue3 / mcp / personal-workspace / productivity / rag`；`delete_branch_on_merge=true`（合并后自动清分支）。此前修正 CONTRIBUTING 为 `main` + PR 流程（提交 `23e7770`）。
 - 校验：`gh api .../branches/main/protection` 与 repo API 回读确认以上设置生效；`b2f40c9`（CODEOWNERS）和 `23e7770` 的 CI 均 success，`7a1f891` 的 CI 已触发（见推送后运行）；尚未添加其他人的 GitHub 用户名，待用户提供后按 Write/Maintain/Admin 授权。
+- 用户补充：**共同维护者/共同管理员不设人数上限**（目前尚未找到人）。README 与 CONTRIBUTING 已写明不限人数、欢迎在 GitHub Discussions 自荐；提交 `2338116` 推送至公开仓库 `main`（管理员直推成功，GitHub 给出 `required status check verify is expected` 提示，符合 `enforce_admins=false` 的设计）。后续每加入一位 Admin 也同步加入 CODEOWNERS。
 
 ## 2026-12-23 · 按用户要求：`agents` 旧仓库与 `shilie` 新仓库同时公开
 - 用户明确「旧仓库也公开啊，新的也公开」。已执行 `gh repo edit is-not-two/agents --visibility public --accept-visibility-change-consequences`，返回 0。
