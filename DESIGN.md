@@ -1,5 +1,11 @@
 # 本地个人知识与人生规划工作台
 
+## 2026-12-23 14:15 · 三类真实用户模拟（在线专注版，无生产改动）
+- 用户授权「继续模拟人使用我们的这个网址」：用真实 Edge 对 `https://1.12.68.155/` 做非脚本化（面向用户路径）体验模拟：三个隔离 QA 邀请码（A/B/C）。证据 `output/focus-lite-20261222/USER_SIM_20261223.md`、`qa-user-sim-20261223.{mjs,json,log}`、`shots/sim-*.png`；**37/37 检查通过、0 脚本错误、0 意外 console/page/HTTP≥400、0 横向溢出**。
+- A 桌面上班族（官方习惯示例→追加自身约束→真实模型 9.77s 给 4 步→手改标题锁定→保存 85ms→规划页完成/刷新/加任务→首页 1/5 步→私密口令先两次不一致再错一次→心愿+日记→锁定→退出再登录）：全通，登录 1.67s；规划/私密状态持久化正确。B 手机 390（官方平行人生示例→真实模型 15.37s 给稳健/激进/折中三条 5/6/5 步→选折中→保存 81ms→规划/首页/私密区）：全通、三页均无横向溢出、独立未见 A 内容。C 桌面（心愿清单示例→3.10s 模型整理 1 条→才看到先设私密口令提示且按钮禁用→去私密区设置解锁→返回 1.45s 恢复页签与草稿→页内解锁→保存 226ms→私密区可见）：全通。
+- 体验观察（非故障，未改产品）：① B 手机平行人生 16 步整页很长（约 2900px），悬浮「查看并保存」可到确认区但建议折叠未选路线/先展示路线摘要；② C 新用户选心愿清单示例到 AI 整理完才碰到私密口令门槛，确认按钮禁用文案清晰、草稿恢复+页内解锁兜住，但可在示例卡/开始对话前提前提示或嵌入首次设置口令。
+- 清理与基线：三个 QA 账号已物理删除；`focus_trial` 回到 `participants=5（仅正式体验邀请）/ records=0 / versions=0 / sessions=0 / vaults=0 / ai_usage=0`；`workspace_records/versions=84/213` 未变；邀请日志已删且最终日志/脚本邀请码模式扫描 0。未改代码、未部署；建议的两项只做产品观察，待用户决定是否迭代。
+
 ## 2026-12-23 · 公开仓库社区治理配置（按用户「那就按照这个来改」）
 - 主分支保护已启用（`PUT repos/is-not-two/shilie/branches/main/protection`）：必须经 PR、至少 **1 个批准**、CODEOWNERS 审核、CI 必检 **`verify`**、分支须最新（strict）、过期 review 失效、所有 conversation 需解决、禁止强推与删除 `main`；`enforce_admins=false`（维护者可应急直接推送，实测仍推送成功并收到 GitHub 警告），后续可收紧。
 - `.github/CODEOWNERS`（提交 `b2f40c9`）：默认 `* @is-not-two`，并显式列出 `.github/`、`scripts/ci_gate.py`、`scripts/focus_trial_admin.py`、`api/main.py`、`api/auth.py`、`routes/focus_trial.py`、`platform/focus_trial.py/.sql`、`private_store.py`、`record_store.py`，关键路径改动需维护者审核；以后加入共同维护者/组织团队时在这里替换/扩展。
