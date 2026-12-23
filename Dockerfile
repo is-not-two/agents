@@ -2,7 +2,7 @@ FROM node:24-slim AS frontend
 WORKDIR /web
 COPY shilie/package*.json ./
 RUN npm ci --ignore-scripts
-COPY shilie/index.html shilie/tsconfig.json shilie/vite.config.ts ./
+COPY shilie/index.html shilie/community.html shilie/focus.html shilie/tsconfig.json shilie/vite.config.ts ./
 COPY shilie/src ./src
 COPY shilie/public ./public
 RUN npm run build -- --base /static/vue/
