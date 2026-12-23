@@ -108,3 +108,6 @@ scripts/community_mixed_sessions.py
 
 # 社区开发验收证据（17MB 截图与大 JSON，可重新生成；2026-12-16 整理提交时忽略）
 output/community-development/
+
+# 专注版邀请制上线本地证据（含真实邀请码/截图，凭据禁止入库）
+output/focus-lite-20261222/

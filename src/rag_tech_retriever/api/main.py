@@ -31,6 +31,7 @@ from rag_tech_retriever.api.routes import collaboration as collaboration_routes
 from rag_tech_retriever.api.routes import draft_projects as draft_project_routes
 from rag_tech_retriever.api.routes import evaluation as evaluation_routes
 from rag_tech_retriever.api.routes import exports as export_routes
+from rag_tech_retriever.api.routes import focus_trial as focus_trial_routes
 from rag_tech_retriever.api.routes import interview_prep as interview_prep_routes
 from rag_tech_retriever.api.routes import job_insights as job_insight_routes
 from rag_tech_retriever.api.routes import jobs as job_routes
@@ -68,6 +69,7 @@ from rag_tech_retriever.common.middleware.tracer import (
 from rag_tech_retriever.common.schema_policy import resolve_schema_mode
 from rag_tech_retriever.common.stage_journal import StageJournal
 from rag_tech_retriever.platform.agent_capabilities import CapabilityService
+from rag_tech_retriever.platform.focus_trial import FocusTrialStore
 from rag_tech_retriever.platform.mcp_client import ToolError
 from rag_tech_retriever.platform.mcp_policy import business_enabled, validate_mcp_config
 from rag_tech_retriever.platform.model_connection import ModelConnection
@@ -262,6 +264,7 @@ def create_app(
         if (
             request.url.path.startswith(("/api/", "/mcp"))
             and request.url.path != "/api/session"
+            and not request.url.path.startswith("/api/focus/")
             and not (community_origin and (
                 (request.method, request.url.path) in community_endpoints
                 # 成员治理是社区会话域的动作（函数内部要求 moderator），不走工作台鉴权；
@@ -585,6 +588,10 @@ def create_app(
         queue_routes,
     ):
         application.include_router(module.create_router(context))
+    # 邀请制体验入口：独立 cookie/数据区（focus_trial schema），不进入站主工作区鉴权。
+    application.include_router(
+        focus_trial_routes.create_router(context, FocusTrialStore(store.transaction))
+    )
 
     # MCP 标准协议端点（Streamable HTTP）；鉴权与 /api/ 一致（protect 已覆盖 /mcp）
     mcp_asgi = mcp_routes.streamable_app(context.search, mcp_config)
@@ -609,7 +616,6 @@ def create_app(
 
 
 app = create_app()
-
 
 
 

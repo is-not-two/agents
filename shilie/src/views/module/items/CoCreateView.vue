@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, inject, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import {
   ArrowDown, ArrowUp, CalendarDays, Check, GitBranch, Heart, ListTodo, Lock, LockOpen, Map, Plus, RotateCcw, Sparkles, Trash2, Undo2,
@@ -145,6 +145,7 @@ const toastText = ref("");
 let toastTimer = 0;
 const route = useRoute(), router = useRouter();
 const showExplore = ref(false);
+const focusEdition = inject<boolean>("focusEdition", false);
 
 const vault = reactive({
   checked: false, loading: false, configured: false, strong: false, ticket: "", password: "",
@@ -1329,7 +1330,7 @@ onBeforeRouteLeave(() => {
         </div>
         <div class="co-top-side">
           <span class="co-stash" :class="{ 'is-warn': !storageAvailable }" role="status">{{ stashNote }}</span>
-          <button v-if="!isDemo" type="button" class="co-ghost" :aria-expanded="showExplore" aria-controls="cocreate-explore-tools" @click="showExplore = !showExplore">
+          <button v-if="!isDemo && !focusEdition" type="button" class="co-ghost" :aria-expanded="showExplore" aria-controls="cocreate-explore-tools" @click="showExplore = !showExplore">
             <Sparkles :size="13" aria-hidden="true" /> {{ showExplore ? "收起探索工具" : "探索工具" }}
           </button>
           <button type="button" class="co-ghost" :disabled="anyBusy" @click="resetActive">
@@ -1338,7 +1339,7 @@ onBeforeRouteLeave(() => {
         </div>
       </div>
 
-      <div v-if="showExplore && !isDemo" id="cocreate-explore-tools" class="co-explore-panel">
+      <div v-if="showExplore && !isDemo && !focusEdition" id="cocreate-explore-tools" class="co-explore-panel">
         <DiscoveryStudio @experiment="active === 'wishes' ? switchTemplate('plan') : undefined; nextTick(()=>lab?.fromStudio($event))" ref="studio" />
         <ExploreLab v-if="active !== 'wishes'" ref="lab" @review="studio?.review($event)" :route-goal="active !== 'parallel' ? '' : [parallel.draft.topic, routeMode === 'custom' ? '我的混搭' : selectedRoute?.name, ...(routeMode === 'custom' ? mixTasks : selectedRoute?.tasks ?? []).map(t => t.title)].filter(Boolean).join(' · ')" :key="active" :busy="anyBusy" :saved="!!cur.saved" :text="inputText" @insert="inputText = $event; composerEl?.focus()" />
       </div>

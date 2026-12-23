@@ -1,4 +1,10 @@
 export const isDemo = import.meta.env.MODE === "demo";
+let apiBase = "/api/";
+
+/** 专注版体验入口把全部请求切到隔离的 /api/focus/ 路由；原工作台保持 /api/。 */
+export function setApiBase(base: string) {
+  apiBase = base.endsWith("/") ? base : base + "/";
+}
 
 export interface Session {
   required: boolean;
@@ -19,7 +25,7 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   const headers = new Headers(options.headers);
   headers.set("Accept", "application/json");
   if (typeof options.body === "string" && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  const response = await fetch("/api/" + path, {
+  const response = await fetch(apiBase + path, {
     credentials: "same-origin",
     cache: "no-store",
     ...options,
@@ -41,7 +47,7 @@ export function send<T>(path: string, data: unknown, method = "POST") {
 }
 export async function requestText(path: string): Promise<string> {
   if (isDemo) return request<string>(path);
-  const response = await fetch("/api/" + path, { credentials: "same-origin", cache: "no-store" });
+  const response = await fetch(apiBase + path, { credentials: "same-origin", cache: "no-store" });
   const body = await response.text();
   if (!response.ok) {
     let detail: unknown;

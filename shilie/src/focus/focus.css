@@ -1,0 +1,33 @@
+:root {
+  --focus-bg: #f6f0e7;
+  --focus-surface: #fffdf8;
+  --focus-ink: #2b2320;
+  --focus-muted: #6e6056;
+  --focus-line: #e5d8c7;
+  --focus-accent: #a55128;
+  --focus-accent-ink: #7d3b1a;
+  --focus-deep: #2c2420;
+  --focus-serif: "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --focus-sans: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --focus-max: 1180px;
+}
+
+html {
+  background: var(--focus-bg);
+}
+
+body {
+  margin: 0;
+  color: var(--focus-ink);
+  font-family: var(--focus-sans);
+  background:
+    radial-gradient(1100px 520px at 88% -10%, rgba(214, 163, 117, .20), transparent 62%),
+    radial-gradient(900px 480px at -10% 20%, rgba(232, 190, 166, .22), transparent 60%),
+    var(--focus-bg);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  min-height: 100vh;
+}

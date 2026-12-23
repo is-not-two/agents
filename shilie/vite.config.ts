@@ -10,7 +10,11 @@ export default defineConfig(({ mode }) => {
     resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
     build: {
       rollupOptions: {
-        input: { workspace: fileURLToPath(new URL("./index.html", import.meta.url)), community: fileURLToPath(new URL("./community.html", import.meta.url)) },
+        input: {
+          workspace: fileURLToPath(new URL("./index.html", import.meta.url)),
+          community: fileURLToPath(new URL("./community.html", import.meta.url)),
+          focus: fileURLToPath(new URL("./focus.html", import.meta.url)),
+        },
         output: {
           onlyExplicitManualChunks: true,
           manualChunks(id) {
