@@ -150,6 +150,7 @@ const focusEdition = inject<boolean>("focusEdition", false);
 const vault = reactive({
   checked: false, loading: false, configured: false, strong: false, ticket: "", password: "",
   unlocking: false, error: "", checkError: "",
+  setupPassword: "", setupConfirm: "", settingUp: false,
 });
 
 const cur = computed<AnyState>(() => (active.value === "plan" ? plan : active.value === "wishes" ? wish : parallel));
@@ -839,6 +840,68 @@ async function unlockVault() {
     vault.unlocking = false;
   }
 }
+function focusWishVaultSetup() {
+  void nextTick(() => {
+    const input = document.querySelector<HTMLInputElement>("#cocreate-vault-setup-password");
+    if (!input) return;
+    input.scrollIntoView({
+      block: "center",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+    input.focus({ preventScroll: true });
+  });
+}
+async function setupInlineVault() {
+  if (vault.settingUp || vault.unlocking || wish.saved) return;
+  vault.error = "";
+  const password = vault.setupPassword;
+  if (password.length < 4) {
+    vault.error = "私密口令至少需要 4 位。";
+    return;
+  }
+  if (password.length > 128) {
+    vault.error = "私密口令不能超过 128 位。";
+    return;
+  }
+  if (password !== vault.setupConfirm) {
+    vault.error = "两次输入的口令不一致。";
+    return;
+  }
+  vault.settingUp = true;
+  try {
+    await send("private/setup", { password });
+    vault.configured = true;
+    vault.checked = true;
+    vault.strong = true;
+    vault.setupConfirm = "";
+    try {
+      const session = await request<{ ticket: string }>("private/session", {
+        method: "POST", body: JSON.stringify({ password }),
+      });
+      vault.ticket = session.ticket;
+      vault.setupPassword = "";
+      vault.error = "";
+      live("私密口令已设置并解锁，保存心愿时会逐条加密写入");
+    } catch (error) {
+      vault.ticket = "";
+      vault.setupPassword = "";
+      vault.error = "私密口令已设置，但自动解锁失败：" + messageOf(error) + "。请在上方输入口令解锁。";
+    }
+  } catch (error) {
+    if ((error as ApiRequestError).status === 409) {
+      vault.configured = true;
+      vault.checked = true;
+      vault.setupPassword = "";
+      vault.setupConfirm = "";
+      vault.ticket = "";
+      vault.error = "私密口令已设置，请输入口令解锁后保存。";
+    } else {
+      vault.error = messageOf(error);
+    }
+  } finally {
+    vault.settingUp = false;
+  }
+}
 
 /* ───────────── 确认保存：规划一条记录；心愿逐条走既有加密接口 ───────────── */
 
@@ -1286,6 +1349,9 @@ onUnmounted(() => {
   window.clearTimeout(toastTimer);
   vault.ticket = "";
   vault.password = "";
+  vault.setupPassword = "";
+  vault.setupConfirm = "";
+  vault.settingUp = false;
 });
 
 onBeforeRouteLeave(() => {
@@ -1350,10 +1416,10 @@ onBeforeRouteLeave(() => {
             <div class="co-pane-title"><span class="co-ai-seal" aria-hidden="true">时</span><h2>对话</h2></div>
             <span class="co-pane-hint">首轮先给初步步骤 · 再追问 1 件事</span>
           </div>
-          <div v-if="active === 'wishes' && !wish.saved && vault.checked && !vault.configured" class="co-vault-early" role="status">
+          <div v-if="active === 'wishes' && !wish.saved && vault.checked && !vault.configured && vault.strong" class="co-vault-early" role="status">
             <Lock :size="13" aria-hidden="true" />
             <span>保存心愿前需先设置私密口令；可以先聊，草稿会自动暂存。</span>
-            <RouterLink to="/module/private" class="co-vault-early-link">去设置口令</RouterLink>
+            <button type="button" class="co-vault-early-link" @click="focusWishVaultSetup">立即设置</button>
           </div>
           <div ref="chatEl" class="co-chat" :class="{ 'is-empty': !cur.history.length && !cur.busy }" role="log" aria-live="polite" aria-relevant="additions">
             <template v-for="message in cur.messages" :key="message.id">
@@ -1833,9 +1899,29 @@ onBeforeRouteLeave(() => {
               {{ vault.checkError }}
               <button type="button" class="co-link-btn" @click="checkVault">重试</button>
             </div>
-            <div v-else-if="!vault.configured" class="co-vault-line">
-              尚未设置私密口令，暂时不能保存心愿。先到 <RouterLink to="/module/private">私密区</RouterLink> 设置口令；草稿可以继续整理。
-            </div>
+            <div v-else-if="!vault.configured && !vault.strong" class="co-vault-line err">当前后端未启用强加密，无法设置私密口令，也就不能保存心愿。</div>
+            <form v-else-if="!vault.configured" class="co-vault-setup" @submit.prevent="setupInlineVault">
+              <p class="co-vault-setup-title"><Lock :size="12" aria-hidden="true" /> 首次保存心愿前，设置这个体验账号的私密口令</p>
+              <div class="co-vault-setup-row">
+                <label for="cocreate-vault-setup-password">新私密口令</label>
+                <input
+                  id="cocreate-vault-setup-password" v-model="vault.setupPassword" type="password"
+                  autocomplete="new-password" minlength="4" maxlength="128" required placeholder="至少 4 位"
+                  :disabled="vault.settingUp"
+                />
+                <label for="cocreate-vault-setup-confirm">再输入一次</label>
+                <input
+                  id="cocreate-vault-setup-confirm" v-model="vault.setupConfirm" type="password"
+                  autocomplete="new-password" maxlength="128" required placeholder="确认口令"
+                  :disabled="vault.settingUp"
+                />
+                <button type="submit" class="co-secondary" :disabled="vault.settingUp || vault.unlocking || !vault.setupPassword || !vault.setupConfirm">
+                  {{ vault.settingUp ? "设置并解锁中…" : "设置并解锁" }}
+                </button>
+              </div>
+              <p class="co-vault-setup-note">口令只属于本体验账号，遗失无法找回；设置后会立即解锁，可继续留在本页整理、保存心愿。</p>
+              <span v-if="vault.error" class="co-vault-err" role="alert">{{ vault.error }}</span>
+            </form>
             <div v-else-if="!vault.strong" class="co-vault-line err">当前后端未启用强加密，无法保存心愿。</div>
             <div v-else-if="vault.ticket" class="co-vault-line ok">
               <LockOpen :size="12" aria-hidden="true" /> 私密区已解锁 · 保存时逐条加密写入
@@ -1955,7 +2041,7 @@ onBeforeRouteLeave(() => {
 .co-vault-early { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin: 0 22px 4px; padding: 8px 11px; border: 1px solid #ecd5b8; border-radius: 10px; background: #fff6ea; color: #7b5735; font-size: 11.5px; line-height: 1.55; }
 .co-vault-early > svg { flex: none; color: #a4612a; }
 .co-vault-early > span { flex: 1 1 190px; min-width: 0; }
-.co-vault-early-link { flex: none; color: var(--co-accent-deep); font-weight: 600; text-underline-offset: 2px; white-space: nowrap; }
+.co-vault-early-link { flex: none; border: 0; padding: 0; background: transparent; color: var(--co-accent-deep); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; cursor: pointer; }
 .co-msg { display: flex; gap: 10px; align-items: flex-start; max-width: 100%; }
 .co-msg-ai { animation: co-fade-up .3s cubic-bezier(.2, .7, .3, 1) both; }
 .co-ai-mark { width: 25px; height: 25px; border-radius: 50%; flex: none; display: grid; place-items: center; margin-top: 1px; background: #f3e4d2; border: 1px solid #ecd3bb; color: var(--co-accent-deep); font-family: var(--serif); font-size: 12px; font-weight: 700; }
@@ -2154,6 +2240,14 @@ onBeforeRouteLeave(() => {
 .co-vault-form label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .co-vault-form input { flex: 1 1 130px; min-width: 0; height: 30px; padding: 3px 9px; border-radius: 8px; border: 1px solid #e0d0bc; background: #fffdf9; color: var(--co-ink); font: inherit; font-size: 12px; }
 .co-vault-form .co-secondary { height: 30px; padding: 0 12px; }
+.co-vault-setup { display: grid; gap: 6px; }
+.co-vault-setup-title { display: flex; align-items: center; gap: 5px; margin: 0; color: #6e4b2e; font-size: 12px; font-weight: 600; line-height: 1.55; }
+.co-vault-setup-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.co-vault-setup-row label { flex: none; color: #7c6857; font-size: 11px; white-space: nowrap; }
+.co-vault-setup-row input { flex: 1 1 120px; min-width: 0; height: 30px; padding: 3px 9px; border-radius: 8px; border: 1px solid #e0d0bc; background: #fffdf9; color: var(--co-ink); font: inherit; font-size: 12px; }
+.co-vault-setup-row input:focus-visible { outline: 2px solid var(--co-accent); outline-offset: 1px; }
+.co-vault-setup-row .co-secondary { height: 30px; padding: 0 12px; }
+.co-vault-setup-note { margin: 0; color: #917e6d; font-size: 10.5px; line-height: 1.6; }
 
 /* 确认栏 */
 .co-confirm { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px 24px 12px 26px; border-top: 1px solid #f0e5d7; background: linear-gradient(180deg, #fffdf9, #fcf8f1); }
