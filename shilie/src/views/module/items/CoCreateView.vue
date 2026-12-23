@@ -1350,6 +1350,11 @@ onBeforeRouteLeave(() => {
             <div class="co-pane-title"><span class="co-ai-seal" aria-hidden="true">时</span><h2>对话</h2></div>
             <span class="co-pane-hint">首轮先给初步步骤 · 再追问 1 件事</span>
           </div>
+          <div v-if="active === 'wishes' && !wish.saved && vault.checked && !vault.configured" class="co-vault-early" role="status">
+            <Lock :size="13" aria-hidden="true" />
+            <span>保存心愿前需先设置私密口令；可以先聊，草稿会自动暂存。</span>
+            <RouterLink to="/module/private" class="co-vault-early-link">去设置口令</RouterLink>
+          </div>
           <div ref="chatEl" class="co-chat" :class="{ 'is-empty': !cur.history.length && !cur.busy }" role="log" aria-live="polite" aria-relevant="additions">
             <template v-for="message in cur.messages" :key="message.id">
               <p v-if="message.note" class="co-chat-note">{{ message.text }}</p>
@@ -1585,7 +1590,7 @@ onBeforeRouteLeave(() => {
 
               <div v-if="parallel.fresh['field:routes']" class="co-mark fresh" style="margin:8px 0 0"><i aria-hidden="true"></i>路线刚刚更新</div>
 
-              <div v-if="sortedRoutes.length" class="co-routes">
+              <div v-if="sortedRoutes.length" class="co-routes" :class="{ 'is-single': routeMode === 'single' }">
                 <article
                   v-for="(route, index) in sortedRoutes" :key="route.key || index" class="co-route"
                   :class="{ 'is-chosen': routeMode === 'single' && chosenKey === route.key }"
@@ -1598,6 +1603,7 @@ onBeforeRouteLeave(() => {
                       <span class="co-route-key">{{ ROUTE_LABEL[route.key] ?? route.key }}</span>
                       <span class="co-route-name">{{ route.name }}</span>
                       <small>{{ route.tagline }}</small>
+                      <small v-if="routeMode === 'single'" class="co-route-mobile-note">{{ route.key === chosenKey ? "已选 · 步骤在下方展开" : "点一下选这条路线并展开步骤" }}</small>
                     </button>
                     <span v-if="routeMode === 'single' && chosenKey === route.key" class="co-route-check" aria-hidden="true"><Check :size="14" /></span>
                   </div>
@@ -1946,6 +1952,10 @@ onBeforeRouteLeave(() => {
 .co-dialogue { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; background: linear-gradient(180deg, #fcf7ef 0%, #f9f2e8 100%); border-right: 1px solid rgba(224, 207, 187, .72); }
 .co-chat { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 22px 6px; display: flex; flex-direction: column; gap: 16px; scrollbar-width: thin; scrollbar-color: #d9c8b4 transparent; }
 .co-chat.is-empty { justify-content: center; padding-bottom: 16px; }
+.co-vault-early { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin: 0 22px 4px; padding: 8px 11px; border: 1px solid #ecd5b8; border-radius: 10px; background: #fff6ea; color: #7b5735; font-size: 11.5px; line-height: 1.55; }
+.co-vault-early > svg { flex: none; color: #a4612a; }
+.co-vault-early > span { flex: 1 1 190px; min-width: 0; }
+.co-vault-early-link { flex: none; color: var(--co-accent-deep); font-weight: 600; text-underline-offset: 2px; white-space: nowrap; }
 .co-msg { display: flex; gap: 10px; align-items: flex-start; max-width: 100%; }
 .co-msg-ai { animation: co-fade-up .3s cubic-bezier(.2, .7, .3, 1) both; }
 .co-ai-mark { width: 25px; height: 25px; border-radius: 50%; flex: none; display: grid; place-items: center; margin-top: 1px; background: #f3e4d2; border: 1px solid #ecd3bb; color: var(--co-accent-deep); font-family: var(--serif); font-size: 12px; font-weight: 700; }
@@ -2068,6 +2078,7 @@ onBeforeRouteLeave(() => {
 .co-route-key { flex: none; padding: 3px 8px; border-radius: 8px; background: #f3e4d2; color: #8b5a3c; font-size: 10.5px; font-weight: 600; }
 .co-route-name { font-family: var(--serif); font-size: 17px; font-weight: 700; color: #2f241b; letter-spacing: .02em; }
 .co-route-pick small { width: 100%; font-size: 11.5px; line-height: 1.55; color: #8c7967; }
+.co-route-pick small.co-route-mobile-note { display: none; }
 .co-route-check { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--co-sage); color: #fff; }
 .co-route-facts { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 8px; font-size: 11px; line-height: 1.6; color: #735f4e; }
 .co-route-facts span { max-width: 100%; }
@@ -2191,6 +2202,9 @@ onBeforeRouteLeave(() => {
   .co-mobile-next:hover > strong { background: var(--co-accent-deep); }
   .co-mobile-next:active > strong { transform: translateY(1px); }
   .co-mobile-next:focus-visible { outline: 2px solid var(--co-accent); outline-offset: 2px; }
+  .co-route-pick small.co-route-mobile-note { display: block; margin-top: 2px; color: var(--co-accent-deep); font-size: 10.5px; font-weight: 600; letter-spacing: .01em; }
+  .co-routes.is-single .co-route:not(.is-chosen) .co-route-tasks-head,
+  .co-routes.is-single .co-route:not(.is-chosen) .co-route-tasks { display: none; }
 }
 @media (max-width: 520px) {
   .co-dialogue { min-height: 416px; }
@@ -2206,6 +2220,7 @@ onBeforeRouteLeave(() => {
   .co-wish-price { flex: 1 1 auto; width: 100%; }
   .co-title-input { font-size: 24px; }
   .co-vault { padding-left: 16px; padding-right: 16px; }
+  .co-vault-early { margin-left: 12px; margin-right: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .co-create *, .co-create *::before, .co-create *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }

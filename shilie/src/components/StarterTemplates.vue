@@ -77,6 +77,7 @@ function communityHref(item: Starter) {
         <h3>{{ item.title }}</h3>
         <p class="starter-summary">{{ item.summary }}</p>
         <p class="starter-prompt">“{{ item.prompt }}”</p>
+        <span v-if="item.template === 'wishes'" class="starter-caveat">保存前需先设置私密口令</span>
         <span class="starter-cta">套用这个示例 <ArrowRight :size="15" aria-hidden="true" /></span>
       </component>
     </div>
@@ -113,6 +114,7 @@ function communityHref(item: Starter) {
 .starter-card h3 { margin: 9px 0 0; font: 700 19px/1.38 var(--serif); letter-spacing: 0; color: var(--st-ink); }
 .starter-summary { flex: 1; margin: 6px 0 0; font-size: 13px; line-height: 1.68; color: var(--st-muted); }
 .starter-prompt { display: -webkit-box; margin: 10px 0 0; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12px; line-height: 1.65; color: var(--st-muted); opacity: .88; }
+.starter-caveat { display: inline-flex; align-self: flex-start; margin-top: 8px; padding: 3px 8px; border-radius: 999px; background: color-mix(in srgb, var(--st-accent) 9%, transparent); font-size: 10.5px; font-weight: 600; line-height: 1.5; color: var(--st-accent); }
 .starter-cta { display: inline-flex; align-items: center; gap: 5px; margin-top: 11px; font-size: 13px; font-weight: 600; color: var(--st-accent); }
 .starter-cta svg { transition: transform .16s ease; }
 .starter-card:hover .starter-cta svg { transform: translateX(3px); }
