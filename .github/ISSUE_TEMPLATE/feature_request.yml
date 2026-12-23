@@ -1,0 +1,25 @@
+name: 功能建议
+description: 提一个聚焦场景的改进想法
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么问题
+      description: 描述真实使用场景，而不是只给出实现方案
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望怎样解决
+    validations:
+      required: false
+  - type: textarea
+    id: scope
+    attributes:
+      label: 对现有功能的影响
+      description: 是否只涉及专注版闭环（AI 共创 → 人生规划 → 私密记录）？是否需要数据库迁移？
+    validations:
+      required: false

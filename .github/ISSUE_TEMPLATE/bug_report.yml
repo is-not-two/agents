@@ -1,0 +1,38 @@
+name: 问题报告
+description: 报告可复现的缺陷（不要粘贴密钥、账号或私有内容）
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先搜索是否已有类似 Issue。
+        请勿包含：真实访问令牌/口令、邀请码、服务器地址、个人数据或私密正文。
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 实际行为与期望行为的差异
+      placeholder: 在专注版 AI 共创保存时……
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开……
+        2. 点击……
+        3. 看到……
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 环境
+      placeholder: 分支/提交、浏览器、操作系统、是否使用演示模式
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图
+      description: 请先去掉令牌、Cookie、邀请码、邮箱、IP 与个人内容
