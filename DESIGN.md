@@ -1,5 +1,12 @@
 # 本地个人知识与人生规划工作台
 
+## 2026-12-23 14:55 · 心愿页内首次设置私密口令上线（45/45 回归）
+- 用户「那你开始把」继续消除上轮遗留摩擦：`shilie/src/views/module/items/CoCreateView.vue` 心愿清单未配置状态下，`.co-vault` 直接提供页内表单（新私密口令+再输入一次+设置并解锁），复用 `POST /api/focus/private/setup` → `POST /api/focus/private/session` 自动拿票；前端校验 4–128 位/两次一致，409 则切换解锁表单不覆盖既有口令，不存明文口令；对话区提示按钮改为「立即设置」（只滚动聚焦同页表单、不跳转），消息与提示取消跳私密区。onUnmounted 清理未提交口令字段。
+- 部署：build 成功；替换两套静态目录，备份 `/opt/shilie/static-backups/focus-inline-vault-20261223-145105`，focus.html sha256 `4804b22252b47bc4c746f55875839a31f78d1e6c86c62160a2c48a04336ad0aa`；未重启服务。
+- 新隔离三画像回归 **45/45 通过，0 脚本错误，0 意外 console/page/HTTP≥400，0 溢出**。C 桌面：点卡片「保存前需先设置私密口令」→ 共创页提前提示「立即设置」按钮并把焦点送到页内输入框（URL 仍 /module/cocreate）；两次不一致拦住且不创建；正确设置即时解锁、提示消失、直接向 AI 发消息 3.60s 得心愿、确认按钮可用、保存 218ms、私密区可见；全程无需离开共创页。A 18.97s/5 步 + 1 补任务/6 步全过；B 14.35s 三条各 5 步、手机只展开选中路线 5 步、高 2345px、各页无溢出。
+- 清理：三个 QA 账号物理删除；participants=5（正式邀请）/ QA=0 / records、versions、sessions、private_vaults、ai_usage 全 0；workspace=84/213；邀请日志删除，最终 JSON/log/script 邀请码模式扫描 0。证据：`output/focus-lite-20261222/USER_SIM_20261223.md` 末节、`qa-user-sim-20261223.json`、`qa-user-sim-20261223-inline.log`、`shots/sim-C-vault-set-inline.png`。
+- 提交与公开同步：主仓库代码 `868c002` 已推 origin/develop（随后 docs 提交）；公开仓库 `is-not-two/shilie` 镜像同改动 `26c9cfc` 已推 main，GitHub Actions CI run `51270936719` **success**。
+
 ## 2026-12-23 14:40 · 体验打磨上线并 42/42 回归（心愿门槛提前提示 + 手机路线折叠）
 - 用户回复「需要」：按上轮模拟的两项观察直接改前端——`shilie/src/components/StarterTemplates.vue` 心愿示例卡加「保存前需先设置私密口令」标签；`shilie/src/views/module/items/CoCreateView.vue` 心愿页签在开始对话前显示「保存心愿前需先设置私密口令；可以先聊，草稿会自动暂存。去设置口令」提示条（配置后消失，保存时仍是草稿区页内解锁）；≤880px 时平行人生仅展开 `.co-route.is-chosen` 步骤，未选路线保留摘要/步骤隐藏，加手机提示文案；桌面仍三路线全展开、混搭模式不折叠。
 - 构建与部署：`npm --prefix shilie run build` 通过；替换 `preview-20261125-1745` 两套 `static/vue`（源码与 site-packages），备份 `/opt/shilie/static-backups/focus-ux-20261223-143237`；两处 `focus.html` sha256 e8b0377188c248d1ec0c653b9f55023f170c6daae8994eed845905f24b46cc75；服务 active PID581519、/health 200（静态替换未重启）。
