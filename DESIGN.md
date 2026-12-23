@@ -1,5 +1,11 @@
 # 本地个人知识与人生规划工作台
 
+## 2026-12-23 · 公开仓库社区治理配置（按用户「那就按照这个来改」）
+- 主分支保护已启用（`PUT repos/is-not-two/shilie/branches/main/protection`）：必须经 PR、至少 **1 个批准**、CODEOWNERS 审核、CI 必检 **`verify`**、分支须最新（strict）、过期 review 失效、所有 conversation 需解决、禁止强推与删除 `main`；`enforce_admins=false`（维护者可应急直接推送，实测仍推送成功并收到 GitHub 警告），后续可收紧。
+- `.github/CODEOWNERS`（提交 `b2f40c9`）：默认 `* @is-not-two`，并显式列出 `.github/`、`scripts/ci_gate.py`、`scripts/focus_trial_admin.py`、`api/main.py`、`api/auth.py`、`routes/focus_trial.py`、`platform/focus_trial.py/.sql`、`private_store.py`、`record_store.py`，关键路径改动需维护者审核；以后加入共同维护者/组织团队时在这里替换/扩展。
+- 社区入口：GitHub **Discussions 已启用**，README 新增 Discussions 引导（提交 `7a1f891`）；仓库 topics 设为 `ai / fastapi / vue3 / mcp / personal-workspace / productivity / rag`；`delete_branch_on_merge=true`（合并后自动清分支）。此前修正 CONTRIBUTING 为 `main` + PR 流程（提交 `23e7770`）。
+- 校验：`gh api .../branches/main/protection` 与 repo API 回读确认以上设置生效；`b2f40c9`（CODEOWNERS）和 `23e7770` 的 CI 均 success，`7a1f891` 的 CI 已触发（见推送后运行）；尚未添加其他人的 GitHub 用户名，待用户提供后按 Write/Maintain/Admin 授权。
+
 ## 2026-12-23 · 按用户要求：`agents` 旧仓库与 `shilie` 新仓库同时公开
 - 用户明确「旧仓库也公开啊，新的也公开」。已执行 `gh repo edit is-not-two/agents --visibility public --accept-visibility-change-consequences`，返回 0。
 - `gh repo view` 复核两者：`is-not-two/agents` = `isPrivate:false / visibility:PUBLIC / viewer ADMIN`，`is-not-two/shilie` = `isPrivate:false / visibility:PUBLIC / viewer ADMIN`。
