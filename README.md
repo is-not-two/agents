@@ -1,5 +1,7 @@
 # 时列 Shilie
 
+[![CI](https://github.com/is-not-two/agents/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/is-not-two/agents/actions/workflows/ci.yml)
+
 > 把想做的事，聊成今天就能开始的一步。
 
 时列是一个**个人知识与行动工作台**：用 AI 共创把模糊的想法变成可编辑、可执行的计划，用人生规划跟踪每一步，用独立的私密区保存心愿与日记。项目从技术文档 RAG 检索起步，现已演进为 FastAPI + PostgreSQL/pgvector + Vue 3 的完整工作台。
