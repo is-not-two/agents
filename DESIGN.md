@@ -1,5 +1,10 @@
 # 本地个人知识与人生规划工作台
 
+## 2026-12-23 · 按用户要求：`agents` 旧仓库与 `shilie` 新仓库同时公开
+- 用户明确「旧仓库也公开啊，新的也公开」。已执行 `gh repo edit is-not-two/agents --visibility public --accept-visibility-change-consequences`，返回 0。
+- `gh repo view` 复核两者：`is-not-two/agents` = `isPrivate:false / visibility:PUBLIC / viewer ADMIN`，`is-not-two/shilie` = `isPrivate:false / visibility:PUBLIC / viewer ADMIN`。
+- 匿名访问复核：`github.com/is-not-two/agents` 与旧 `raw/.../develop/README.md` **200**；`github.com/is-not-two/shilie` 与新 `raw/.../main/README.md` **200**（旧库页面切换后首次探测短暂 404，数秒后恢复 200）。上节“旧库转私有”被本节覆盖：当前两个仓库均为 PUBLIC；旧库历史/运维文档按用户决定保持公开，不再擅自改可见性。
+
 ## 2026-12-23 · 旧 `agents` 仓库已转为私有
 - 用户授权「继续」后，使用已授权的 gh CLI 执行 `gh repo edit is-not-two/agents --visibility private --accept-visibility-change-consequences`，返回 0。`gh repo view` 确认 `isPrivate:true / visibility:PRIVATE`、当前账号 `viewerPermission:ADMIN`。
 - 变更前核对：`forks_count=0 / network_count=0 / stars=1`，不存在公开 fork 残留；change 后匿名访问 `https://github.com/is-not-two/agents` 与旧 `develop/README.md` raw 均 **404**。
